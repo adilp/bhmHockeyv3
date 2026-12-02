@@ -90,55 +90,103 @@ public class NotificationService : INotificationService
         }
 
         // Filter to only valid Expo push tokens
-        var validTokens = pushTokens.Where(t => t.StartsWith("ExponentPushToken[")).ToList();
+        var validTokens = pushTokens.Where(t => t.StartsWith("ExponentPushToken[")).Distinct().ToList();
         if (!validTokens.Any())
         {
             _logger.LogWarning("No valid Expo push tokens found in batch of {Count}", pushTokens.Count);
             return;
         }
 
+        // Callers hand over one token per account. An account can be signed in
+        // on several devices, so add the rest of each account's devices.
+        validTokens = await IncludeAccountsOtherDevicesAsync(validTokens);
+
         _logger.LogInformation("Sending push notification to {Count} devices: {Title}", validTokens.Count, title);
 
-        // Build notification messages for each token
-        var messages = validTokens.Select(token => new
+        // Add Expo access token if configured
+        var expoAccessToken = _configuration["Expo:AccessToken"];
+        if (!string.IsNullOrEmpty(expoAccessToken))
         {
-            to = token,
-            title = title,
-            body = body,
-            data = data,
-            sound = "default",
-            priority = "high"
-        }).ToList();
+            _httpClient.DefaultRequestHeaders.Authorization =
+                new AuthenticationHeaderValue("Bearer", expoAccessToken);
+        }
 
+        // Expo refuses a request carrying more than 100 messages, so a large
+        // send goes out in several requests. One failing does not stop the rest.
+        foreach (var chunk in validTokens.Chunk(MaxMessagesPerRequest))
+        {
+            // Build notification messages for each token
+            var messages = chunk.Select(token => new
+            {
+                to = token,
+                title = title,
+                body = body,
+                data = data,
+                sound = "default",
+                priority = "high"
+            }).ToList();
+
+            try
+            {
+                var json = JsonSerializer.Serialize(messages);
+                var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+                var response = await _httpClient.PostAsync(ExpoPushUrl, content);
+                var responseBody = await response.Content.ReadAsStringAsync();
+
+                if (response.IsSuccessStatusCode)
+                {
+                    _logger.LogInformation("Successfully sent {Count} push notifications", messages.Count);
+                }
+                else
+                {
+                    _logger.LogError("Failed to send {Count} push notifications. Status: {Status}, Response: {Response}",
+                        messages.Count, response.StatusCode, responseBody);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error sending {Count} push notifications to Expo API", messages.Count);
+            }
+        }
+    }
+
+    /// <summary>Expo's limit on messages in one push request.</summary>
+    public const int MaxMessagesPerRequest = 100;
+
+    /// <summary>
+    /// Each token given, plus every other device of the account that owns it
+    /// (see <see cref="DevicePushTokens"/>). A token no account is recorded
+    /// against is kept as it is. A failed lookup never stops the send.
+    /// </summary>
+    private async Task<List<string>> IncludeAccountsOtherDevicesAsync(List<string> tokens)
+    {
         try
         {
-            var json = JsonSerializer.Serialize(messages);
-            var content = new StringContent(json, Encoding.UTF8, "application/json");
-
-            // Add Expo access token if configured
-            var expoAccessToken = _configuration["Expo:AccessToken"];
-            if (!string.IsNullOrEmpty(expoAccessToken))
+            var ownerIds = await _context.DevicePushTokens
+                .Where(d => tokens.Contains(d.Token))
+                .Select(d => d.UserId)
+                .Distinct()
+                .ToListAsync();
+            if (ownerIds.Count == 0)
             {
-                _httpClient.DefaultRequestHeaders.Authorization =
-                    new AuthenticationHeaderValue("Bearer", expoAccessToken);
+                return tokens;
             }
 
-            var response = await _httpClient.PostAsync(ExpoPushUrl, content);
-            var responseBody = await response.Content.ReadAsStringAsync();
+            var deviceTokens = await _context.DevicePushTokens
+                .Where(d => ownerIds.Contains(d.UserId))
+                .Select(d => d.Token)
+                .ToListAsync();
 
-            if (response.IsSuccessStatusCode)
-            {
-                _logger.LogInformation("Successfully sent {Count} push notifications", validTokens.Count);
-            }
-            else
-            {
-                _logger.LogError("Failed to send push notifications. Status: {Status}, Response: {Response}",
-                    response.StatusCode, responseBody);
-            }
+            return tokens
+                .Concat(deviceTokens.Where(t => t.StartsWith("ExponentPushToken[")))
+                .Distinct()
+                .ToList();
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error sending push notifications to Expo API");
+            _logger.LogError(ex, "Could not look up accounts' other devices; sending to the tokens given");
+            return tokens;
         }
     }
 
@@ -153,7 +201,8 @@ public class NotificationService : INotificationService
         // Get all subscribers with notifications enabled
         var subscribers = await _context.OrganizationSubscriptions
             .Include(s => s.User)
-            .Where(s => s.OrganizationId == organizationId && s.NotificationEnabled)
+            // A deleted account keeps its membership but is told nothing
+            .Where(s => s.OrganizationId == organizationId && s.NotificationEnabled && s.User.IsActive)
             .Select(s => new { s.UserId, s.User.PushToken })
             .ToListAsync();
 

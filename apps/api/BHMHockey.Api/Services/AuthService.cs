@@ -46,16 +46,28 @@ public class AuthService : IAuthService
         // Sign-up rules: a usable email (trimmed), a name, an acceptable password
         request = SignUpValidator.Validate(request);
 
-        // Check if user already exists (including deactivated accounts)
-        var existingUser = await _context.Users.FirstOrDefaultAsync(u => u.Email == request.Email);
-        if (existingUser != null)
+        // An email belongs to one account whatever its capitals: Jane@Example.com
+        // and jane@example.com are the same person.
+        var emailLower = request.Email.ToLower();
+        var sameEmail = await _context.Users
+            .Where(u => u.Email.ToLower().Trim() == emailLower)
+            .ToListAsync();
+        if (sameEmail.Any(u => u.IsActive || u.IsGhostPlayer))
         {
-            // Same error message whether active or deactivated to not leak account status
             throw new InvalidOperationException("User with this email already exists");
         }
 
         // Hash password
         var passwordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
+
+        // Signing up with the email of a deleted account brings that account
+        // back, with its game history, badges and organization memberships.
+        var deleted = sameEmail.FirstOrDefault(u => u.Email == request.Email)
+            ?? sameEmail.OrderBy(u => u.CreatedAt).FirstOrDefault();
+        if (deleted != null)
+        {
+            return await ReactivateAsync(deleted, request, passwordHash);
+        }
 
         // Create user
         var user = new User
@@ -81,18 +93,70 @@ public class AuthService : IAuthService
         return new AuthResponse(token, refreshToken, userDto);
     }
 
+    /// <summary>
+    /// A deleted account signs up again with the same email: the account comes
+    /// back with the details just entered. What it had before deletion and was
+    /// removed then (phone, Venmo handle, admin roles) stays removed.
+    /// </summary>
+    private async Task<AuthResponse> ReactivateAsync(User user, RegisterRequest request, string passwordHash)
+    {
+        // Validated before anything changes: throws InvalidOperationException (400)
+        var venmoHandle = VenmoHandleValidator.Normalize(request.VenmoHandle);
+
+        user.PasswordHash = passwordHash;
+        user.FirstName = request.FirstName;
+        user.LastName = request.LastName;
+        user.PhoneNumber = request.PhoneNumber;
+        user.VenmoHandle = venmoHandle;
+        if (request.Positions != null)
+        {
+            user.Positions = request.Positions;
+        }
+        user.IsActive = true;
+        // Nothing issued to the account before it was deleted may work again
+        user.TokenVersion++;
+        user.UpdatedAt = DateTime.UtcNow;
+        TemporaryPassword.Clear(user);
+
+        await _context.SaveChangesAsync();
+        _sessions.Evict(user.Id);
+        _loginThrottle.ForgetLoginFailures(user.Email);
+
+        _logger.LogInformation("Deleted account {UserId} was reactivated by signing up again", user.Id);
+
+        return new AuthResponse(GenerateJwtToken(user), GenerateRefreshToken(), MapToUserDto(user));
+    }
+
+    /// <summary>
+    /// The account an email belongs to, ignoring capitals and the stray spaces
+    /// keyboards add. The address exactly as typed wins; otherwise an account
+    /// that can sign in is preferred over a deleted one or a guest.
+    /// </summary>
+    private async Task<User?> FindByEmailAsync(string? email)
+    {
+        var typed = email ?? string.Empty;
+        var normalized = typed.Trim().ToLower();
+        if (normalized.Length == 0)
+        {
+            return null;
+        }
+
+        // Trimmed on both sides: an account created before sign-up trimmed
+        // emails may have a space stored
+        var matches = await _context.Users
+            .Where(u => u.Email == typed || u.Email.ToLower().Trim() == normalized)
+            .ToListAsync();
+
+        return matches.FirstOrDefault(u => u.Email == typed)
+            ?? matches
+                .OrderByDescending(u => u.IsActive && !u.IsGhostPlayer)
+                .ThenBy(u => u.CreatedAt)
+                .FirstOrDefault();
+    }
+
     public async Task<AuthResponse> LoginAsync(LoginRequest request)
     {
-        var user = await _context.Users
-            .FirstOrDefaultAsync(u => u.Email == request.Email);
-
-        // Sign-up stores the email trimmed, so stray spaces around what was typed
-        // (keyboards add them) must not stop it being found. Exact match wins.
-        var trimmedEmail = request.Email?.Trim();
-        if (user == null && trimmedEmail != request.Email)
-        {
-            user = await _context.Users.FirstOrDefaultAsync(u => u.Email == trimmedEmail);
-        }
+        var user = await FindByEmailAsync(request.Email);
 
         // One answer, after the same amount of work, for an unknown email, a guest
         // player, and a wrong password - see PasswordVerifier
@@ -158,14 +222,9 @@ public class AuthService : IAuthService
         }
 
         // Stop this account's notifications reaching the device that just
-        // signed out. There is one push token per account, so this also
-        // silences any other device the account is signed in on until that
-        // device next registers its token (it does so when the app starts).
-        if (user.PushToken != null)
-        {
-            user.PushToken = null;
-            user.UpdatedAt = now;
-        }
+        // signed out. The device is the one that saved its push token with this
+        // same login token; the account's other devices keep theirs.
+        await DevicePushTokens.RemoveForSessionAsync(_context, user, tokenId, now);
 
         try
         {
@@ -207,6 +266,8 @@ public class AuthService : IAuthService
         user.TokenVersion++;
         user.UpdatedAt = DateTime.UtcNow;
         TemporaryPassword.MarkIssued(user, _clock.GetUtcNow().UtcDateTime, temporaryLifetime);
+        // Every device was just signed out, so none should keep being notified
+        await DevicePushTokens.RemoveAllAsync(_context, user, DateTime.UtcNow);
 
         await _context.SaveChangesAsync();
         _sessions.Evict(user.Id);
@@ -246,7 +307,7 @@ public class AuthService : IAuthService
         return users;
     }
 
-    public async Task<string> ChangePasswordAsync(Guid userId, ChangePasswordRequest request)
+    public async Task<string> ChangePasswordAsync(Guid userId, ChangePasswordRequest request, string? currentTokenId = null)
     {
         var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == userId);
 
@@ -280,10 +341,15 @@ public class AuthService : IAuthService
         user.UpdatedAt = DateTime.UtcNow;
         TemporaryPassword.Clear(user);
 
+        // The other devices are signed out and stop being notified. This one
+        // stays, tied to the token it is about to receive.
+        var newToken = GenerateJwtToken(user, out var newTokenId);
+        await DevicePushTokens.RemoveAllAsync(_context, user, DateTime.UtcNow, keepSessionId: currentTokenId, newSessionId: newTokenId);
+
         await _context.SaveChangesAsync();
         _sessions.Evict(user.Id);
 
-        return GenerateJwtToken(user);
+        return newToken;
     }
 
     public async Task<ForgotPasswordResponse> ForgotPasswordAsync(ForgotPasswordRequest request)
@@ -378,8 +444,11 @@ public class AuthService : IAuthService
         return user ?? "Player";
     }
 
-    private string GenerateJwtToken(User user)
+    private string GenerateJwtToken(User user) => GenerateJwtToken(user, out _);
+
+    private string GenerateJwtToken(User user, out string tokenId)
     {
+        tokenId = Guid.NewGuid().ToString();
         var jwtSecret = _configuration["Jwt:Secret"];
         if (string.IsNullOrWhiteSpace(jwtSecret))
         {
@@ -398,7 +467,7 @@ public class AuthService : IAuthService
             // current role, not this copy of it
             new Claim(ClaimTypes.Role, user.Role),
             // Identifies this one token, so logging out can end it alone
-            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new Claim(JwtRegisteredClaimNames.Jti, tokenId),
             // Must still match the account's TokenVersion when the token is used
             new Claim(SessionClaims.TokenVersion, user.TokenVersion.ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer32)
         };

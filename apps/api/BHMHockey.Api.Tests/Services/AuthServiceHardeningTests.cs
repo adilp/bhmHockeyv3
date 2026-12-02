@@ -117,14 +117,41 @@ public class AuthServiceHardeningTests : IDisposable
     }
 
     [Fact]
-    public async Task Login_EmailMatchingIsUnchanged_CaseStillMatters()
+    public async Task Login_FindsTheAccountWhateverCapitalsAreTyped()
     {
-        // Case handling is being decided separately; this pins that nothing here changed it
         await ExistingUser("Veteran@Example.test", "abc123");
 
         (await _sut.LoginAsync(new LoginRequest("Veteran@Example.test", "abc123"))).Token.Should().NotBeEmpty();
-        await FluentActions.Awaiting(() => _sut.LoginAsync(new LoginRequest("veteran@example.test", "abc123")))
+        (await _sut.LoginAsync(new LoginRequest("veteran@example.test", "abc123"))).Token.Should().NotBeEmpty();
+        (await _sut.LoginAsync(new LoginRequest(" VETERAN@EXAMPLE.TEST ", "abc123"))).Token.Should().NotBeEmpty();
+
+        // The password is still checked
+        await FluentActions.Awaiting(() => _sut.LoginAsync(new LoginRequest("veteran@example.test", "wrong-password")))
             .Should().ThrowAsync<UnauthorizedAccessException>().WithMessage(WrongCredentials);
+    }
+
+    [Fact]
+    public async Task Login_TwoOldAccountsDifferingOnlyByCapitals_EachStillSignsInWithItsOwnSpelling()
+    {
+        // Possible before sign-up ignored capitals; neither person may be locked out
+        await ExistingUser("Twin@Example.test", "first-pass-1");
+        await ExistingUser("twin@example.test", "second-pass-2");
+
+        var first = await _sut.LoginAsync(new LoginRequest("Twin@Example.test", "first-pass-1"));
+        var second = await _sut.LoginAsync(new LoginRequest("twin@example.test", "second-pass-2"));
+
+        first.User.Id.Should().NotBe(second.User.Id);
+    }
+
+    [Fact]
+    public async Task Register_SameEmailInDifferentCapitals_IsRefusedAsADuplicate()
+    {
+        await ExistingUser("Taken@Example.test", "abc123");
+
+        var act = () => _sut.RegisterAsync(
+            new RegisterRequest("taken@example.TEST", TestSecurity.GoodPassword, "New", "Player", null, null, null));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("User with this email already exists");
     }
 
     // =====================================================================

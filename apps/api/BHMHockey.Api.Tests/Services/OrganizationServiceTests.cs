@@ -39,7 +39,7 @@ public class OrganizationServiceTests : IDisposable
         _mockWaitlistService = new Mock<IWaitlistService>();
         _mockWaitlistService.Setup(w => w.GetNextWaitlistPositionAsync(It.IsAny<Guid>()))
             .ReturnsAsync(1);
-        _mockWaitlistService.Setup(w => w.PromoteFromWaitlistAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<bool>()))
+        _mockWaitlistService.Setup(w => w.PromoteFromWaitlistAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<string?>()))
             .ReturnsAsync(new PromotionResult());
         // Real EventService so LeaveAsync composes the standard cancellation path
         _eventService = new EventService(
@@ -1255,7 +1255,7 @@ public class OrganizationServiceTests : IDisposable
 
         // Assert
         _mockWaitlistService.Verify(
-            w => w.PromoteFromWaitlistAsync(evt.Id, 1, true),
+            w => w.PromoteFromWaitlistAsync(evt.Id, 1, true, It.IsAny<string?>()),
             Times.Once);
     }
 

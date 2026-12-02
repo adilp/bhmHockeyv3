@@ -99,7 +99,8 @@ public class UsersController : ControllerBase
         try
         {
             var userId = GetCurrentUserId();
-            await _userService.UpdatePushTokenAsync(userId, request.PushToken);
+            // The login token's id ties the device to this login, so logging out can find it
+            await _userService.UpdatePushTokenAsync(userId, request.PushToken, User.FindFirst(SessionClaims.TokenId)?.Value);
             return Ok(new { message = "Push token updated successfully" });
         }
         catch (UnauthorizedAccessException ex)

@@ -21,7 +21,7 @@ public interface IAuthService
     /// Changes the password and ends every token issued so far. Returns a fresh
     /// token so the device that made the change can stay signed in.
     /// </summary>
-    Task<string> ChangePasswordAsync(Guid userId, ChangePasswordRequest request);
+    Task<string> ChangePasswordAsync(Guid userId, ChangePasswordRequest request, string? currentTokenId = null);
 
     Task<ForgotPasswordResponse> ForgotPasswordAsync(ForgotPasswordRequest request);
     Task<AdminStatsResponse> GetAdminStatsAsync();

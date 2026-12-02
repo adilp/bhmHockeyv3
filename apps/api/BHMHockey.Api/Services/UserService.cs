@@ -1,5 +1,6 @@
 using BHMHockey.Api.Data;
 using BHMHockey.Api.Models.DTOs;
+using BHMHockey.Api.Security;
 using Microsoft.EntityFrameworkCore;
 
 namespace BHMHockey.Api.Services;
@@ -8,6 +9,7 @@ public class UserService : IUserService
 {
     private readonly AppDbContext _context;
     private readonly IAccountSessionService _sessions;
+    private readonly IEventService _eventService;
 
     // Valid position keys and skill levels
     private static readonly HashSet<string> ValidPositionKeys = new() { "goalie", "skater" };
@@ -28,10 +30,11 @@ public class UserService : IUserService
         "D-League", "Bronze"
     };
 
-    public UserService(AppDbContext context, IAccountSessionService sessions)
+    public UserService(AppDbContext context, IAccountSessionService sessions, IEventService eventService)
     {
         _context = context;
         _sessions = sessions;
+        _eventService = eventService;
     }
 
     public async Task<UserDto?> GetUserByIdAsync(Guid userId)
@@ -182,7 +185,7 @@ public class UserService : IUserService
         );
     }
 
-    public async Task UpdatePushTokenAsync(Guid userId, string pushToken)
+    public async Task UpdatePushTokenAsync(Guid userId, string pushToken, string? sessionId = null)
     {
         var user = await _context.Users.FindAsync(userId);
         if (user == null)
@@ -190,32 +193,45 @@ public class UserService : IUserService
             throw new InvalidOperationException("User not found");
         }
 
-        var now = DateTime.UtcNow;
-
-        // A push token names a device, and a device has one signed-in account.
-        // Whoever saves the token now is the one using the phone, so every other
-        // account that still holds it (the person who was signed in before) gives
-        // it up - otherwise their notifications keep arriving on this device.
-        // Saved together with the caller's token: one SaveChanges, one transaction.
-        if (!string.IsNullOrEmpty(pushToken))
+        if (pushToken != null && pushToken.Length > DevicePushTokens.MaxTokenLength)
         {
-            var previousHolders = await _context.Users
-                .Where(u => u.Id != userId && u.PushToken == pushToken)
-                .ToListAsync();
-
-            foreach (var previousHolder in previousHolders)
-            {
-                previousHolder.PushToken = null;
-                previousHolder.UpdatedAt = now;
-            }
+            throw new InvalidOperationException("Push token is too long");
         }
 
-        user.PushToken = pushToken;
-        user.UpdatedAt = now;
+        var now = DateTime.UtcNow;
+
+        if (string.IsNullOrWhiteSpace(pushToken))
+        {
+            // No token: this device no longer wants the account's notifications
+            await DevicePushTokens.RemoveForSessionAsync(_context, user, sessionId, now);
+        }
+        else
+        {
+            // A push token names a device, and a device has one signed-in account.
+            // Whoever saves the token now is the one using the phone, so any other
+            // account that still holds it (the person who was signed in before)
+            // gives it up - otherwise their notifications keep arriving on this
+            // device. The account's other devices keep their own rows. Saved
+            // together: one SaveChanges, one transaction.
+            await DevicePushTokens.SaveAsync(_context, user, pushToken, sessionId, now);
+        }
 
         await _context.SaveChangesAsync();
     }
 
+    /// <summary>The refusal an organization's only admin gets when deleting their account.</summary>
+    public static string OnlyAdminMessage(string organizationName) =>
+        $"You are the only admin of {organizationName}. Make someone else an admin, or delete the organization, before deleting your account.";
+
+    /// <summary>
+    /// Deletes the caller's account. The account is deactivated, not erased: its
+    /// name, email, organization memberships, game history, stats and badges
+    /// stay, so past games still add up, and signing up again with the same
+    /// email brings it back (AuthService.RegisterAsync). What goes: every login,
+    /// its devices, phone number, Venmo handle, its sign-ups for games not yet
+    /// played, and anything an admin granted it (admin roles, auto-roster spots)
+    /// - a returning account starts as an ordinary member.
+    /// </summary>
     public async Task DeleteAccountAsync(Guid userId)
     {
         var user = await _context.Users.FindAsync(userId);
@@ -224,17 +240,54 @@ public class UserService : IUserService
             throw new InvalidOperationException("User not found");
         }
 
+        // An organization must not be left with nobody able to run it
+        var adminRoles = await _context.OrganizationAdmins
+            .Include(a => a.Organization)
+            .Where(a => a.UserId == userId)
+            .ToListAsync();
+        foreach (var role in adminRoles.Where(a => a.Organization.IsActive))
+        {
+            var hasAnotherAdmin = await _context.OrganizationAdmins
+                .AnyAsync(a => a.OrganizationId == role.OrganizationId && a.UserId != userId && a.User.IsActive);
+            if (!hasAnotherAdmin)
+            {
+                throw new InvalidOperationException(OnlyAdminMessage(role.Organization.Name));
+            }
+        }
+
+        // Give up spots in games that have not been played, the same way the
+        // player dropping out would: the next verified player is promoted and
+        // the organizers are told. Games already played keep their rosters.
+        var now = DateTime.UtcNow;
+        var upcoming = await _context.EventRegistrations
+            .Where(r => r.UserId == userId
+                && (r.Status == "Registered" || r.Status == "Waitlisted")
+                && r.Event.Status != "Cancelled")
+            .Select(r => new { r.EventId, r.Event.EventDate, r.Event.Duration })
+            .ToListAsync();
+        foreach (var registration in upcoming.Where(r => r.EventDate.AddMinutes(Math.Max(r.Duration, 0)) >= now))
+        {
+            await _eventService.CancelRegistrationAsync(registration.EventId, userId);
+        }
+
+        _context.OrganizationAdmins.RemoveRange(adminRoles);
+        _context.OrganizationAutoRosterMembers.RemoveRange(
+            await _context.OrganizationAutoRosterMembers.Where(m => m.UserId == userId).ToListAsync());
+
         // Soft delete - deactivate the account instead of hard deleting
-        // This preserves all associated data (events, organizations, registrations)
         user.IsActive = false;
+        user.Role = "Player";
+        user.PhoneNumber = null;
+        user.VenmoHandle = null;
+        TemporaryPassword.Clear(user);
 
         // Sign the account out everywhere. Being inactive already fails the
-        // session check; the version bump keeps its old tokens dead even if the
-        // account is ever reactivated. The push token goes too: the app's own
-        // logout call comes after this and is refused, so it cannot clear it.
+        // session check; the version bump keeps its old tokens dead when the
+        // account is reactivated. Its devices go too: the app's own logout call
+        // comes after this and is refused, so it cannot remove them.
         user.TokenVersion++;
-        user.PushToken = null;
-        user.UpdatedAt = DateTime.UtcNow;
+        await DevicePushTokens.RemoveAllAsync(_context, user, now);
+        user.UpdatedAt = now;
 
         await _context.SaveChangesAsync();
         _sessions.Evict(user.Id);

@@ -220,7 +220,7 @@ public class EventService : IEventService
         var localEventDate = TimeZoneInfo.ConvertTimeFromUtc(evt.EventDate, CentralTimeZone);
 
         var recipientCount = await _context.OrganizationSubscriptions
-            .CountAsync(s => s.OrganizationId == evt.OrganizationId!.Value && s.NotificationEnabled);
+            .CountAsync(s => s.OrganizationId == evt.OrganizationId!.Value && s.NotificationEnabled && s.User.IsActive);
 
         await _notificationService.NotifyOrganizationSubscribersAsync(
             evt.OrganizationId!.Value,
@@ -566,7 +566,11 @@ public class EventService : IEventService
         if (request.Venue != null) evt.Venue = request.Venue;
         if (request.MaxPlayers.HasValue) evt.MaxPlayers = request.MaxPlayers.Value;
         if (request.Cost.HasValue) evt.Cost = request.Cost.Value;
+        // A null deadline here means "leave it as it is"; removing one is
+        // ClearRegistrationDeadlineAsync
         if (request.RegistrationDeadline.HasValue) evt.RegistrationDeadline = request.RegistrationDeadline;
+        var wasCancelled = evt.Status == "Cancelled";
+        var wasDraft = evt.Status == "Draft";
         if (request.Status != null)
         {
             // Publishing a draft has to go through PublishEventAsync, which is what
@@ -625,6 +629,37 @@ public class EventService : IEventService
 
         await _context.SaveChangesAsync();
 
+        // Cancelling through an edit tells the players exactly as the cancel button does
+        if (!wasCancelled && evt.Status == "Cancelled")
+        {
+            await NotifyPlayersEventCancelledAsync(evt, userId, wasDraft);
+        }
+
+        return await MapToDto(evt, userId);
+    }
+
+    /// <summary>
+    /// Removes a game's registration deadline, so sign-ups stay open until the
+    /// game is played. An edit cannot do this: it reads a missing deadline as
+    /// "unchanged". Null when the game does not exist or the caller cannot manage it.
+    /// </summary>
+    public async Task<EventDto?> ClearRegistrationDeadlineAsync(Guid id, Guid userId)
+    {
+        var evt = await _context.Events
+            .Include(e => e.Organization)
+            .Include(e => e.Registrations)
+            .FirstOrDefaultAsync(e => e.Id == id);
+
+        if (evt == null) return null;
+        if (!await CanUserManageEventAsync(evt, userId)) return null;
+
+        if (evt.RegistrationDeadline != null)
+        {
+            evt.RegistrationDeadline = null;
+            evt.UpdatedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+        }
+
         return await MapToDto(evt, userId);
     }
 
@@ -638,10 +673,68 @@ public class EventService : IEventService
         // Check if user can manage this event
         if (!await CanUserManageEventAsync(evt, userId)) return false;
 
+        var wasCancelled = evt.Status == "Cancelled";
+        var wasDraft = evt.Status == "Draft";
+
         evt.Status = "Cancelled";
         await _context.SaveChangesAsync();
 
+        if (!wasCancelled)
+        {
+            await NotifyPlayersEventCancelledAsync(evt, userId, wasDraft);
+        }
+
         return true;
+    }
+
+    /// <summary>
+    /// Tells everyone on the roster or the waitlist that the game is off. Not
+    /// sent for a draft (players never saw it), for a game that is already over,
+    /// to guests, or to the person who cancelled it. A failure here is logged
+    /// and never undoes the cancellation.
+    /// </summary>
+    private async Task NotifyPlayersEventCancelledAsync(Event evt, Guid cancelledByUserId, bool wasDraft)
+    {
+        if (wasDraft || HasEnded(evt, DateTime.UtcNow))
+        {
+            return;
+        }
+
+        try
+        {
+            var players = await _context.EventRegistrations
+                .Where(r => r.EventId == evt.Id
+                    && (r.Status == "Registered" || r.Status == "Waitlisted")
+                    && r.UserId != cancelledByUserId
+                    && r.User.IsActive
+                    && !r.User.IsGhostPlayer)
+                .Select(r => r.User)
+                .Distinct()
+                .ToListAsync();
+
+            var localEventDate = TimeZoneInfo.ConvertTimeFromUtc(evt.EventDate, CentralTimeZone);
+            var eventName = string.IsNullOrWhiteSpace(evt.Name) ? "The game" : evt.Name;
+            var body = $"{eventName} on {localEventDate:MMM d} at {localEventDate:h:mm tt} has been cancelled.";
+
+            foreach (var player in players)
+            {
+                await _notificationService.SendPushNotificationAsync(
+                    player.PushToken ?? string.Empty,
+                    "Game Cancelled",
+                    body,
+                    new { eventId = evt.Id.ToString(), type = "event_cancelled" },
+                    userId: player.Id,
+                    type: "event_cancelled",
+                    organizationId: evt.OrganizationId,
+                    eventId: evt.Id);
+            }
+
+            _logger.LogInformation("Event {EventId} cancelled by {UserId}: {Count} player(s) notified", evt.Id, cancelledByUserId, players.Count);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Event {EventId} was cancelled but its players could not be notified", evt.Id);
+        }
     }
 
     /// <summary>A game has ended once its start plus its duration is past.</summary>
@@ -659,6 +752,12 @@ public class EventService : IEventService
 
     public async Task<RegistrationResultDto> RegisterAsync(Guid eventId, Guid userId, string? position = null)
     {
+        // One sign-up at a time per game, from before the roster is counted
+        // until the sign-up is saved: two people going for the last spot at the
+        // same moment cannot both get it. Leaving without committing (any of the
+        // refusals below) writes nothing.
+        await using var rosterLock = await EventRosterLock.AcquireAsync(_context, eventId);
+
         var evt = await _context.Events
             .Include(e => e.Registrations)
             .Include(e => e.Creator)
@@ -801,8 +900,9 @@ public class EventService : IEventService
             }
 
             await _context.SaveChangesAsync();
+            await rosterLock.CommitAsync();
 
-            // Notify organizer about new waitlist signup
+            // Notify the organizers about the new waitlist signup
             await NotifyOrganizerNewWaitlistSignupAsync(evt, user, waitlistPosition);
 
             // Paid events: tell the player whether to pay now (spot open for their
@@ -866,6 +966,7 @@ public class EventService : IEventService
             }
 
             await _context.SaveChangesAsync();
+            await rosterLock.CommitAsync();
 
             return new RegistrationResultDto(
                 "Registered",
@@ -957,9 +1058,9 @@ public class EventService : IEventService
             }
         }
 
-        // Use Serializable transaction to atomically cancel and promote
-        await using var transaction = await _context.Database
-            .BeginTransactionAsync(IsolationLevel.Serializable);
+        // Cancel and promote as one step, taking turns with every other change
+        // to this game's roster (see EventRosterLock)
+        await using var transaction = await EventRosterLock.AcquireAsync(_context, eventId);
 
         PromotionResult? promotionResult = null;
 
@@ -976,7 +1077,8 @@ public class EventService : IEventService
                 promotionResult = await _waitlistService.PromoteFromWaitlistAsync(
                     eventId,
                     spotCount: 1,
-                    callerOwnsTransaction: true  // We manage the transaction
+                    callerOwnsTransaction: true,  // We manage the transaction
+                    freedPosition: registration.RegisteredPosition
                 );
             }
             // If a waitlisted user cancels, renumber the waitlist
@@ -1539,17 +1641,22 @@ public class EventService : IEventService
 
         await _context.SaveChangesAsync();
 
-        // Notify the organizer that a user marked their payment
-        if (!string.IsNullOrEmpty(registration.Event.Creator?.PushToken))
+        // Tell everyone who runs the game that a player marked their payment
+        var payerName = $"{registration.User.FirstName} {registration.User.LastName}".Trim();
+        if (string.IsNullOrEmpty(payerName)) payerName = registration.User.Email;
+        var paidEventName = registration.Event.Name ?? $"Event on {registration.Event.EventDate:MMM d}";
+
+        foreach (var manager in await EventManagers.GetAsync(_context, registration.Event, exceptUserId: userId))
         {
-            var userName = $"{registration.User.FirstName} {registration.User.LastName}".Trim();
-            if (string.IsNullOrEmpty(userName)) userName = registration.User.Email;
-            var eventName = registration.Event.Name ?? $"Event on {registration.Event.EventDate:MMM d}";
+            if (string.IsNullOrEmpty(manager.PushToken))
+            {
+                continue;
+            }
 
             await _notificationService.SendPushNotificationAsync(
-                registration.Event.Creator.PushToken,
+                manager.PushToken,
                 "Payment Pending Verification",
-                $"{userName} marked their payment for {eventName}. Tap to view.",
+                $"{payerName} marked their payment for {paidEventName}. Tap to view.",
                 new Dictionary<string, string>
                 {
                     { "type", "payment_marked" },
@@ -1611,9 +1718,9 @@ public class EventService : IEventService
             // If user is waitlisted, check if we can promote them
             if (registration.Status == "Waitlisted")
             {
-                // Use Serializable transaction for the critical section to prevent race conditions
-                await using var transaction = await _context.Database
-                    .BeginTransactionAsync(IsolationLevel.Serializable);
+                // Count the roster and promote as one step, taking turns with every
+                // other change to this game's roster (see EventRosterLock)
+                await using var transaction = await EventRosterLock.AcquireAsync(_context, eventId);
 
                 try
                 {
@@ -1935,9 +2042,9 @@ public class EventService : IEventService
         var removedUser = registration.User;
         var eventForNotification = registration.Event;
 
-        // Use Serializable transaction to atomically remove and promote
-        await using var transaction = await _context.Database
-            .BeginTransactionAsync(IsolationLevel.Serializable);
+        // Remove and promote as one step, taking turns with every other change
+        // to this game's roster (see EventRosterLock)
+        await using var transaction = await EventRosterLock.AcquireAsync(_context, eventId);
 
         PromotionResult? promotionResult = null;
 
@@ -1956,7 +2063,8 @@ public class EventService : IEventService
                 promotionResult = await _waitlistService.PromoteFromWaitlistAsync(
                     eventId,
                     spotCount: 1,
-                    callerOwnsTransaction: true  // We manage the transaction
+                    callerOwnsTransaction: true,  // We manage the transaction
+                    freedPosition: registration.RegisteredPosition
                 );
             }
             // If a waitlisted user was removed, renumber the waitlist
@@ -1989,6 +2097,9 @@ public class EventService : IEventService
     // Roster/Waitlist move operations (Phase 3 - Organizer Controls)
     public async Task<MoveResultDto> MoveToRosterAsync(Guid eventId, Guid registrationId, Guid organizerId)
     {
+        // Counted and moved as one step (see EventRosterLock)
+        await using var rosterLock = await EventRosterLock.AcquireAsync(_context, eventId);
+
         var evt = await _context.Events
             .Include(e => e.Registrations)
             .FirstOrDefaultAsync(e => e.Id == eventId);
@@ -2045,6 +2156,7 @@ public class EventService : IEventService
 
         // Renumber remaining waitlist
         await _waitlistService.UpdateWaitlistPositionsAsync(eventId);
+        await rosterLock.CommitAsync();
 
         // Tell them a spot opened - on paid events this is their prompt to pay
         await NotifyPlayerMovedToRosterAsync(evt, registration, previousWaitlistPosition, organizerId);
@@ -2216,24 +2328,29 @@ public class EventService : IEventService
             return;
         }
 
-        if (string.IsNullOrEmpty(evt.Creator.PushToken))
-        {
-            return;
-        }
-
         var eventName = evt.Name ?? $"Event on {evt.EventDate:MMM d}";
         var userName = $"{user.FirstName} {user.LastName}".Trim();
         if (string.IsNullOrEmpty(userName)) userName = user.Email;
 
-        await _notificationService.SendPushNotificationAsync(
-            evt.Creator.PushToken,
-            "New Waitlist Signup",
-            $"{userName} joined the waitlist (#{waitlistPosition}) for {eventName}",
-            new { eventId = evt.Id.ToString(), type = "waitlist_signup" },
-            userId: evt.CreatorId,
-            type: "waitlist_signup",
-            organizationId: evt.OrganizationId,
-            eventId: evt.Id);
+        // Everyone who runs the game, not only whoever created it. A manager
+        // without a device is skipped, as the creator always was.
+        foreach (var manager in await EventManagers.GetAsync(_context, evt, exceptUserId: user.Id))
+        {
+            if (string.IsNullOrEmpty(manager.PushToken))
+            {
+                continue;
+            }
+
+            await _notificationService.SendPushNotificationAsync(
+                manager.PushToken,
+                "New Waitlist Signup",
+                $"{userName} joined the waitlist (#{waitlistPosition}) for {eventName}",
+                new { eventId = evt.Id.ToString(), type = "waitlist_signup" },
+                userId: manager.Id,
+                type: "waitlist_signup",
+                organizationId: evt.OrganizationId,
+                eventId: evt.Id);
+        }
     }
 
     private async Task NotifyUserPromotedFromWaitlistAsync(Event evt, User user)
@@ -2364,6 +2481,9 @@ public class EventService : IEventService
     /// </summary>
     public async Task<EventRegistrationDto> AddUserToWaitlistAsync(Guid eventId, Guid userId, Guid organizerId, string? position)
     {
+        // Counted and placed as one step (see EventRosterLock)
+        await using var rosterLock = await EventRosterLock.AcquireAsync(_context, eventId);
+
         // Load event
         var evt = await _context.Events
             .Include(e => e.Registrations)
@@ -2390,9 +2510,9 @@ public class EventService : IEventService
             throw new InvalidOperationException(GameOverMessage);
         }
 
-        // Verify user exists
+        // Verify user exists (a deleted account cannot be put on a game)
         var user = await _context.Users.FindAsync(userId);
-        if (user == null)
+        if (user == null || !user.IsActive)
         {
             throw new InvalidOperationException("User not found");
         }
@@ -2459,6 +2579,7 @@ public class EventService : IEventService
         }
 
         await _context.SaveChangesAsync();
+        await rosterLock.CommitAsync();
 
         // Send appropriate notification to user (only if roster is published)
         if (evt.IsRosterPublished)

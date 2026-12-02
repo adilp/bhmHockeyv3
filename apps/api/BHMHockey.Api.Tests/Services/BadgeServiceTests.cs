@@ -489,10 +489,10 @@ public class BadgeServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task AwardBadgeAsync_DeletedAccount_IsNotAwardable()
+    public async Task AwardBadgeAsync_DeletedAccount_IsAwardedLikeAnyOther()
     {
-        // Played in the org, so otherwise eligible - but a deleted account can't
-        // log in to see a badge, and shouldn't collect one
+        // A deleted account keeps its history (stats from old games still link
+        // to it), and the badge is there if the person signs up again
         var admin = await CreateTestUser("admin@example.com");
         var deleted = await CreateTestUser("old@example.com");
         deleted.IsActive = false;
@@ -504,8 +504,8 @@ public class BadgeServiceTests : IDisposable
         var result = await _sut.AwardBadgeAsync(
             org.Id, new AwardBadgeRequest("GOALIE", new List<Guid> { deleted.Id }), admin.Id);
 
-        result.Results.Single().Outcome.Should().Be("unknown_user");
-        _context.UserBadges.Should().BeEmpty();
+        result.Results.Single().Outcome.Should().Be("awarded");
+        _context.UserBadges.Should().ContainSingle(ub => ub.UserId == deleted.Id);
     }
 
     [Fact]

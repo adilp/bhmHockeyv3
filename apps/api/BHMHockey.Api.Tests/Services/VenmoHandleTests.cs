@@ -118,7 +118,7 @@ public class ProfileVenmoHandleTests : IDisposable
     {
         _context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
-        _sut = new UserService(_context, Mock.Of<IAccountSessionService>());
+        _sut = new UserService(_context, Mock.Of<IAccountSessionService>(), Mock.Of<IEventService>());
     }
 
     public void Dispose() => _context.Dispose();

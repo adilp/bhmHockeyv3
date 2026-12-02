@@ -587,7 +587,7 @@ public class EventServiceTests : IDisposable
         await CreateRegistration(evt.Id, waitlistedUser.Id, "Waitlisted");
 
         // Setup mock to verify promotion is called (with callerOwnsTransaction: true)
-        _mockWaitlistService.Setup(w => w.PromoteFromWaitlistAsync(evt.Id, 1, true))
+        _mockWaitlistService.Setup(w => w.PromoteFromWaitlistAsync(evt.Id, 1, true, It.IsAny<string?>()))
             .ReturnsAsync(new PromotionResult());
 
         // Act
@@ -595,7 +595,7 @@ public class EventServiceTests : IDisposable
 
         // Assert - Promotion should be triggered with callerOwnsTransaction: true
         _mockWaitlistService.Verify(
-            w => w.PromoteFromWaitlistAsync(evt.Id, 1, true),
+            w => w.PromoteFromWaitlistAsync(evt.Id, 1, true, It.IsAny<string?>()),
             Times.Once);
     }
 
@@ -634,7 +634,7 @@ public class EventServiceTests : IDisposable
         };
 
         // Setup mock to return pending notifications
-        _mockWaitlistService.Setup(w => w.PromoteFromWaitlistAsync(evt.Id, 1, true))
+        _mockWaitlistService.Setup(w => w.PromoteFromWaitlistAsync(evt.Id, 1, true, It.IsAny<string?>()))
             .ReturnsAsync(new PromotionResult { PendingNotifications = pendingNotifications });
 
         // Act
@@ -657,7 +657,7 @@ public class EventServiceTests : IDisposable
         var registration = await CreateRegistration(evt.Id, registeredUser.Id, "Registered");
 
         // Setup mock for atomic promotion
-        _mockWaitlistService.Setup(w => w.PromoteFromWaitlistAsync(evt.Id, 1, true))
+        _mockWaitlistService.Setup(w => w.PromoteFromWaitlistAsync(evt.Id, 1, true, It.IsAny<string?>()))
             .ReturnsAsync(new PromotionResult());
 
         // Act
@@ -666,7 +666,7 @@ public class EventServiceTests : IDisposable
         // Assert
         result.Should().BeTrue();
         _mockWaitlistService.Verify(
-            w => w.PromoteFromWaitlistAsync(evt.Id, 1, true),
+            w => w.PromoteFromWaitlistAsync(evt.Id, 1, true, It.IsAny<string?>()),
             Times.Once);
     }
 
@@ -685,7 +685,7 @@ public class EventServiceTests : IDisposable
         var registration = await CreateRegistration(evt.Id, removedUser.Id, "Registered");
 
         // Setup mock for promotion
-        _mockWaitlistService.Setup(w => w.PromoteFromWaitlistAsync(evt.Id, 1, true))
+        _mockWaitlistService.Setup(w => w.PromoteFromWaitlistAsync(evt.Id, 1, true, It.IsAny<string?>()))
             .ReturnsAsync(new PromotionResult());
 
         // Act

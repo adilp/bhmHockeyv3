@@ -23,6 +23,7 @@ public class AppDbContext : DbContext
     public DbSet<WaiverAcceptance> WaiverAcceptances { get; set; }
     public DbSet<PasswordResetToken> PasswordResetTokens { get; set; }
     public DbSet<RevokedToken> RevokedTokens { get; set; }
+    public DbSet<DevicePushToken> DevicePushTokens { get; set; }
     public DbSet<Event> Events { get; set; }
     public DbSet<EventRegistration> EventRegistrations { get; set; }
     public DbSet<Notification> Notifications { get; set; }
@@ -201,6 +202,22 @@ public class AppDbContext : DbContext
 
             // The purge of rows whose token has expired anyway
             entity.HasIndex(e => e.ExpiresAt);
+
+            entity.HasOne(e => e.User)
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<DevicePushToken>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Token).IsRequired().HasMaxLength(255);
+            entity.Property(e => e.SessionId).HasMaxLength(64);
+
+            // A token names one device, and a device has one signed-in account
+            entity.HasIndex(e => e.Token).IsUnique();
+            entity.HasIndex(e => e.UserId);
 
             entity.HasOne(e => e.User)
                 .WithMany()

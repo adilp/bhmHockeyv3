@@ -207,4 +207,4 @@ public record CreatePastGameResponse(
     Guid EventId,
     string Outcome,                         // "created" | "already_exists" | "payment_corrected" | "registration_closed" | "unchanged"
     int RegisteredCount,
-    List<Guid> SkippedUserIds);             // unknown, inactive or ghost accounts: not added
+    List<Guid> SkippedUserIds);             // unknown or ghost accounts: not added (deleted accounts are added)

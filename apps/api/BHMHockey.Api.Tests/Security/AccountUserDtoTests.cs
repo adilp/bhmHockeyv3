@@ -85,7 +85,7 @@ public class AccountUserDtoTests
         await context.SaveChangesAsync();
 
         // GET /users/me returns exactly this object
-        var me = await new UserService(context, Moq.Mock.Of<IAccountSessionService>()).GetUserByIdAsync(user.Id);
+        var me = await new UserService(context, Moq.Mock.Of<IAccountSessionService>(), Moq.Mock.Of<IEventService>()).GetUserByIdAsync(user.Id);
 
         me.Should().BeOfType<AccountUserDto>().Which.MustChangePassword.Should().Be(mustChange);
         me!.Email.Should().Be("skater@example.test");

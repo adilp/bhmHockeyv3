@@ -206,7 +206,7 @@ public class AuthController : ControllerBase
         try
         {
             var userId = GetCurrentUserId();
-            var token = await _authService.ChangePasswordAsync(userId, request);
+            var token = await _authService.ChangePasswordAsync(userId, request, User.FindFirst(SessionClaims.TokenId)?.Value);
             return Ok(new ChangePasswordResponse("Password changed successfully", token));
         }
         catch (UnauthorizedAccessException ex)

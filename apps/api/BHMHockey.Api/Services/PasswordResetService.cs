@@ -219,6 +219,8 @@ public class PasswordResetService : IPasswordResetService
         user.TokenVersion++;
         user.UpdatedAt = now;
         TemporaryPassword.Clear(user);
+        // Every device was just signed out, so none should keep being notified
+        await DevicePushTokens.RemoveAllAsync(_context, user, now);
         reset.UsedAt = now;
 
         var others = await _context.PasswordResetTokens

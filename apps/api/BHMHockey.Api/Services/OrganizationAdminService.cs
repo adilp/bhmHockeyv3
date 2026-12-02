@@ -37,7 +37,9 @@ public class OrganizationAdminService : IOrganizationAdminService
         var admins = await _context.OrganizationAdmins
             .Include(a => a.User)
             .Include(a => a.AddedByUser)
-            .Where(a => a.OrganizationId == organizationId)
+            // A deleted account gives up its admin roles; one deleted before that
+            // rule existed may still hold a row, and is not an admin anyone can reach
+            .Where(a => a.OrganizationId == organizationId && a.User.IsActive)
             .OrderBy(a => a.AddedAt)
             .ToListAsync();
 
@@ -70,7 +72,7 @@ public class OrganizationAdminService : IOrganizationAdminService
         }
 
         // Verify the user exists
-        var userExists = await _context.Users.AnyAsync(u => u.Id == userIdToAdd);
+        var userExists = await _context.Users.AnyAsync(u => u.Id == userIdToAdd && u.IsActive && !u.IsGhostPlayer);
         if (!userExists)
         {
             return false;
@@ -100,7 +102,7 @@ public class OrganizationAdminService : IOrganizationAdminService
 
         // Check admin count - cannot remove last admin
         var adminCount = await _context.OrganizationAdmins
-            .CountAsync(a => a.OrganizationId == organizationId);
+            .CountAsync(a => a.OrganizationId == organizationId && a.User.IsActive);
 
         if (adminCount <= 1)
         {

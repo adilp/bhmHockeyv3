@@ -143,6 +143,26 @@ public class EventsController : ControllerBase
     }
 
     /// <summary>
+    /// Remove a game's registration deadline (sign-ups then stay open until the
+    /// game is played). Editing the game cannot do this, because an edit without
+    /// a deadline means "leave the deadline alone". Managers only.
+    /// </summary>
+    [Authorize]
+    [HttpDelete("{id:guid}/registration-deadline")]
+    public async Task<ActionResult<EventDto>> ClearRegistrationDeadline(Guid id)
+    {
+        var userId = GetCurrentUserId();
+        var eventDto = await _eventService.ClearRegistrationDeadlineAsync(id, userId);
+
+        if (eventDto == null)
+        {
+            return NotFound();
+        }
+
+        return Ok(eventDto);
+    }
+
+    /// <summary>
     /// Update an event. Only the creator can update.
     /// </summary>
     [Authorize]

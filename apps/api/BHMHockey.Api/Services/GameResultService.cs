@@ -389,7 +389,9 @@ public class GameResultService : IGameResultService
         foreach (var id in ids)
         {
             var u = users.FirstOrDefault(x => x.Id == id);
-            if (u == null || !u.IsActive) unknown.Add(id);
+            // A deleted account still gets its line: the person played, and their
+            // history is kept for when they come back
+            if (u == null) unknown.Add(id);
             else if (u.IsGhostPlayer) ghosts.Add(id);
             else valid.Add(id);
         }

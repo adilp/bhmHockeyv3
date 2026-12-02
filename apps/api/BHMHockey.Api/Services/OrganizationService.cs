@@ -246,11 +246,30 @@ public class OrganizationService : IOrganizationService
         var isAdmin = await _adminService.IsUserAdminAsync(id, userId);
         if (!isAdmin) return false;
 
+        // Deleting the organization would strand its upcoming games: still on
+        // players' schedules, with nobody able to run them. They have to be
+        // cancelled first, which also tells everyone signed up.
+        var now = DateTime.UtcNow;
+        var hasUpcomingGames = await _context.Events
+            .AnyAsync(e => e.OrganizationId == id && e.Status != "Cancelled" && e.EventDate > now);
+        if (hasUpcomingGames)
+        {
+            _logger.LogWarning("Delete organization {OrganizationId} refused: it still has upcoming games", id);
+            throw new InvalidOperationException(UpcomingGamesMessage);
+        }
+
         organization.IsActive = false;
         await _context.SaveChangesAsync();
 
         return true;
     }
+
+    /// <summary>The refusal given when deleting an organization that still has games to play.</summary>
+    public const string UpcomingGamesMessage =
+        "This organization still has upcoming games. Cancel them before deleting the organization.";
+
+    /// <summary>The refusal given when removing the member who is the organization's only admin.</summary>
+    public const string LastAdminMessage = "Cannot remove the last admin from an organization.";
 
     /// <summary>
     /// Join an organization. Public orgs subscribe instantly (unchanged); private
@@ -402,9 +421,11 @@ public class OrganizationService : IOrganizationService
             .Select(a => a.UserId)
             .ToListAsync();
 
+        // A deleted account keeps its membership (it comes back with the account)
+        // but is not shown or counted while deleted
         var subscriptions = await _context.OrganizationSubscriptions
             .Include(s => s.User)
-            .Where(s => s.OrganizationId == organizationId)
+            .Where(s => s.OrganizationId == organizationId && s.User.IsActive)
             .OrderBy(s => s.User.LastName)
             .ThenBy(s => s.User.FirstName)
             .ToListAsync();
@@ -469,17 +490,63 @@ public class OrganizationService : IOrganizationService
             return false;
         }
 
+        // A removed member keeps nothing the organization gave them. An admin
+        // role goes too, unless that would leave the organization with no admin.
+        var adminRole = await _context.OrganizationAdmins
+            .FirstOrDefaultAsync(a => a.OrganizationId == organizationId && a.UserId == memberUserId);
+        if (adminRole != null)
+        {
+            var hasAnotherAdmin = await _context.OrganizationAdmins
+                .AnyAsync(a => a.OrganizationId == organizationId && a.UserId != memberUserId && a.User.IsActive);
+            if (!hasAnotherAdmin)
+            {
+                throw new InvalidOperationException(LastAdminMessage);
+            }
+        }
+
+        // Their sign-ups for games not yet played are cancelled the standard way
+        // (CancelRegistrationAsync), so the next verified player is promoted and
+        // the organizers are told. Games already played keep their rosters.
+        var now = DateTime.UtcNow;
+        var upcoming = await _context.EventRegistrations
+            .Where(r => r.UserId == memberUserId
+                && (r.Status == "Registered" || r.Status == "Waitlisted")
+                && r.Event.OrganizationId == organizationId
+                && r.Event.Status != "Cancelled")
+            .Select(r => new { r.EventId, r.Event.EventDate, r.Event.Duration })
+            .ToListAsync();
+        var cancelled = 0;
+        foreach (var registration in upcoming.Where(r => r.EventDate.AddMinutes(Math.Max(r.Duration, 0)) >= now))
+        {
+            await _eventService.CancelRegistrationAsync(registration.EventId, memberUserId);
+            cancelled++;
+        }
+
+        if (adminRole != null)
+        {
+            _context.OrganizationAdmins.Remove(adminRole);
+        }
+        _context.OrganizationAutoRosterMembers.RemoveRange(
+            await _context.OrganizationAutoRosterMembers
+                .Where(m => m.OrganizationId == organizationId && m.UserId == memberUserId)
+                .ToListAsync());
+
         // Remove the subscription
         _context.OrganizationSubscriptions.Remove(subscription);
         await _context.SaveChangesAsync();
+
+        _logger.LogInformation(
+            "User {UserId} was removed from organization {OrganizationId} by {RequesterId}; cancelled {Count} upcoming registration(s)",
+            memberUserId, organizationId, requesterId, cancelled);
 
         return true;
     }
 
     private async Task<OrganizationDto> MapToDto(Organization org, Guid? currentUserId)
     {
-        var subscriberCount = org.Subscriptions?.Count ??
-            await _context.OrganizationSubscriptions.CountAsync(s => s.OrganizationId == org.Id);
+        // Deleted accounts keep their membership but are not counted as members
+        var subscriberCount = await _context.OrganizationSubscriptions
+            .CountAsync(s => s.OrganizationId == org.Id && s.User.IsActive);
 
         var isSubscribed = currentUserId.HasValue &&
             (org.Subscriptions?.Any(s => s.UserId == currentUserId.Value) ??

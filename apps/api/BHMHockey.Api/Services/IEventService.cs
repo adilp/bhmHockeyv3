@@ -11,6 +11,7 @@ public interface IEventService
     Task<EventDto?> GetByIdAsync(Guid id, Guid? currentUserId = null);
     Task<EventDto?> UpdateAsync(Guid id, UpdateEventRequest request, Guid userId);
     Task<bool> DeleteAsync(Guid id, Guid userId);
+    Task<EventDto?> ClearRegistrationDeadlineAsync(Guid id, Guid userId);
     Task<RegistrationResultDto> RegisterAsync(Guid eventId, Guid userId, string? position = null);
     Task<bool> CancelRegistrationAsync(Guid eventId, Guid userId);
     /// <summary>

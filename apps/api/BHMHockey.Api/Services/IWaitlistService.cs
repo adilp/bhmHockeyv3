@@ -47,7 +47,8 @@ public interface IWaitlistService
     Task<PromotionResult> PromoteFromWaitlistAsync(
         Guid eventId,
         int spotCount = 1,
-        bool callerOwnsTransaction = false);
+        bool callerOwnsTransaction = false,
+        string? freedPosition = null);
 
     /// <summary>
     /// Sends pending notifications after a transaction has committed.
