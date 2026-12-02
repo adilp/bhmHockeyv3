@@ -18,6 +18,7 @@ open http://localhost:5001/swagger    # API docs
 ## Project Layout
 
 - `Controllers/` - HTTP endpoints (Auth, Users, Organizations, Events, Notifications)
+- `Security/` - Login throttling, client address, password rules, temporary passwords
 - `Services/` - Business logic, one interface + implementation per domain
 - `Services/Background/` - Background jobs (waitlist, notification cleanup)
 - `Models/Entities/` - Database models (User, Organization, Event, etc.)
@@ -82,7 +83,38 @@ When adding fields to `User` entity, update ALL `UserDto` creation sites:
 - Services throw `InvalidOperationException` for business rule violations
 - Services throw `UnauthorizedAccessException` for auth failures
 - Controllers catch and map to `BadRequest`/`Unauthorized`
+- Services throw `TooManyAttemptsException` when an attempt is refused for now; a global filter answers 429 (see Login and Password Security)
 - Return `null` from services to hide resource existence (404 vs 403)
+
+### Login and Password Security (`Security/`)
+
+Everything here lives in `Security/`; controllers and services only call into it.
+
+- **Status codes are a contract with installed apps.** Every app version treats ANY 401 as a dead session and deletes the saved login. "Slow down" is always **429** with `Retry-After` and `{ message }` (`TooManyAttempts`); a rejected password or sign-up field is **400** with `{ message }`. The only 401s are login's own "Invalid email or password" / expired temporary password.
+- **Throttling** (`LoginThrottle`, in memory, per process): `[ThrottleLogin]` on the login action counts each attempt before the password is checked and forgets the count on success. 5 failures for one email from one address -> 1 minute wait, doubling to a 15 minute cap; 20 failures for one email across all addresses -> 1 minute wait per further attempt. Unknown emails are counted the same way. Wrong "current password" on change-password is counted per account; services signal it with `TooManyAttemptsException` (NOT an `InvalidOperationException`, so controller catch blocks do not turn it into a 400/401 - never add a catch-all around it).
+- **Per-address limit**: `[EnableRateLimiting(LoginSecurityExtensions.AuthEndpointsPolicy)]` on register, login, forgot-password and the password-reset controller (60 requests/minute). Nothing else is rate limited.
+- **Client address** (`IClientAddressResolver`): read from the `do-connecting-ip` header that DigitalOcean App Platform sets, counting from the end of the header's values. Never use `X-Forwarded-For` or `Connection.RemoteIpAddress` for limits - behind the proxy they are the proxy. `null` means "skip the per-address limit", never "one shared bucket".
+- **Password rules** (`PasswordPolicy`): applied to NEW passwords only (sign-up, change, reset) - 8+ characters, at most 72 bytes, not common, not built from the user's name/email/app name. Never apply it at login: existing shorter passwords must keep working.
+- **Sign-up** goes through `SignUpValidator` (trims the email, checks its format, requires names).
+- **Checking a password**: always `PasswordVerifier.Matches(password, user)`. It does the same bcrypt work for an unknown email, a ghost player or an empty hash, so login does not reveal which emails have accounts.
+- **Temporary passwords** (`TemporaryPassword`): admin reset issues `xxxx-xxxx-xxxx` from a cryptographic generator, sets `User.MustChangePassword` and `User.TemporaryPasswordExpiresAt` (72 h). Login refuses it after expiry. Any path that sets a user-chosen password must call `TemporaryPassword.Clear(user)`.
+- **`mustChangePassword`** is sent only on the login response's user and `GET /users/me`, via `AccountUserDto` (derives from `UserDto`). Do not add it to `UserDto` itself - that would publish it in rosters and change every response that embeds a user.
+- Tests: construct services with `TestSecurity.NewThrottle()` (a loose `Mock<ILoginThrottle>` refuses every attempt) and a `FakeClock`; test passwords must satisfy the policy (`TestSecurity.GoodPassword`).
+
+Settings (`LoginSecurity` section of `appsettings.json`; override with `LoginSecurity__<Name>`; zero disables that limit):
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `ClientAddressHeader` | `do-connecting-ip` | Header the proxy puts the caller's address in. Empty = use the connection's address |
+| `ClientAddressProxyHops` | `1` | Which value to read, counted from the end of the header |
+| `MaxFailedLoginsPerAddress` | `5` | Failures for one email from one address before a wait |
+| `MaxFailedLoginsPerAccount` | `20` | Failures for one email across all addresses before a wait |
+| `LockoutSeconds` / `MaxLockoutSeconds` | `60` / `900` | First wait, and the cap it doubles up to |
+| `FailureMemoryMinutes` | `60` | Idle time after which a failure count is forgotten |
+| `MaxTrackedEntries` | `20000` | Memory bound for failure counts |
+| `MaxWrongCurrentPasswords` | `5` | Wrong current passwords on change-password before a wait |
+| `AuthRequestsPerAddress` / `AuthRequestWindowSeconds` | `60` / `60` | Per-address limit on the auth endpoints |
+| `TemporaryPasswordHours` | `72` | Lifetime of an admin-issued temporary password |
 
 ### Logging
 - Inject `ILogger<T>` into controllers and services via constructor
