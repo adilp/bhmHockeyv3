@@ -479,6 +479,85 @@ public class GameResultServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task AHiddenPlayerWhoIsAStarKeepsNameTeamPositionAndRankButNoNumbers()
+    {
+        await _sut.PutResultAsync(_game.Id, Payload(), _admin.Id);
+
+        // Before hiding: the star line carries the numbers
+        var before = (await _sut.GetResultAsync(_game.Id, _bob.Id))!.Stars.Single(s => s.Player.UserId == _alice.Id);
+        before.Goals.Should().Be(1);
+        before.Assists.Should().Be(1);
+        before.Points.Should().Be(2);
+        before.Estimates.Should().NotBeNull();
+
+        await _sut.SetStatsVisibilityAsync(_alice.Id, true);
+
+        foreach (var viewer in new Guid?[] { _bob.Id, _admin.Id, _alice.Id, null })
+        {
+            var recap = await _sut.GetResultAsync(_game.Id, viewer);
+
+            recap!.Stars.Should().HaveCount(3, "the hidden star keeps her place");
+            var star = recap.Stars[0];
+            star.Player.UserId.Should().Be(_alice.Id);
+            star.Player.DisplayName.Should().Be("Alice Able");
+            star.Team.Should().Be("White");
+            star.Position.Should().Be("Skater");
+            star.Star.Should().Be(1);
+            star.Goals.Should().BeNull();
+            star.Assists.Should().BeNull();
+            star.Points.Should().BeNull();
+            star.GoalsAgainst.Should().BeNull();
+            star.Saves.Should().BeNull();
+            star.Estimates.Should().BeNull();
+        }
+    }
+
+    [Fact]
+    public async Task AHiddenStarDoesNotChangeAnyOtherStarOrLine()
+    {
+        await _sut.PutResultAsync(_game.Id, Payload(), _admin.Id);
+        var before = await _sut.GetResultAsync(_game.Id, _bob.Id);
+
+        await _sut.SetStatsVisibilityAsync(_alice.Id, true);
+        var after = await _sut.GetResultAsync(_game.Id, _bob.Id);
+
+        // Stars 2 and 3 (one with no app account, one who did not hide) are untouched
+        after!.Stars.Skip(1).Should().BeEquivalentTo(before!.Stars.Skip(1));
+        after.Stars[1].Goals.Should().Be(1);
+        after.Stars[2].Goals.Should().Be(1);
+        after.BlackLines.Should().BeEquivalentTo(before.BlackLines);
+        after.Goals.Should().BeEquivalentTo(before.Goals);
+
+        // And turning the switch back off brings the numbers back
+        await _sut.SetStatsVisibilityAsync(_alice.Id, false);
+        (await _sut.GetResultAsync(_game.Id, _bob.Id))!.Stars[0].Goals.Should().Be(1);
+    }
+
+    /// <summary>
+    /// The star line's JSON keeps every key it had (the app's sanitizer reads them by
+    /// name); only the values of the stat keys become null.
+    /// </summary>
+    [Fact]
+    public async Task AHiddenStarLineKeepsItsJsonShape()
+    {
+        await _sut.PutResultAsync(_game.Id, Payload(), _admin.Id);
+        var web = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        string[] Keys(GamePlayerLineDto l) => System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(l, web))
+            .RootElement.EnumerateObject().Select(p => p.Name).ToArray();
+        var shown = Keys((await _sut.GetResultAsync(_game.Id, _bob.Id))!.Stars[0]);
+
+        await _sut.SetStatsVisibilityAsync(_alice.Id, true);
+        var hidden = (await _sut.GetResultAsync(_game.Id, _bob.Id))!.Stars[0];
+
+        Keys(hidden).Should().Equal(shown);
+        var json = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(hidden, web)).RootElement;
+        foreach (var key in new[] { "goals", "assists", "points", "goalsAgainst", "saves", "estimates" })
+            json.GetProperty(key).ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null, key);
+        json.GetProperty("star").GetInt32().Should().Be(1);
+        json.GetProperty("player").GetProperty("displayName").GetString().Should().Be("Alice Able");
+    }
+
+    [Fact]
     public async Task TheLeaderboardRanksLinkedPlayersOnlyWithTiesSharingARank()
     {
         await _sut.PutResultAsync(_game.Id, Payload(), _admin.Id);

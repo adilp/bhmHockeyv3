@@ -50,6 +50,8 @@ public static class GameResultSettings
     /// A player who hides their stats keeps their NAME on their goals and stars
     /// in a game's recap (a goal is a fact of a game other people played in);
     /// their box-score line, profile stats and leaderboard row are hidden.
+    /// A hidden player who is a star appears in the stars list by name, team,
+    /// position and rank only: the line's numbers and estimates are null.
     /// </summary>
     public const bool HiddenPlayersKeepNamesInRecap = true;
 
