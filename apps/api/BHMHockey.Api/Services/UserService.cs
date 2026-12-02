@@ -79,8 +79,12 @@ public class UserService : IUserService
             user.Positions = NormalizePositions(request.Positions);
         }
 
-        if (request.VenmoHandle != null)
-            user.VenmoHandle = request.VenmoHandle;
+        // A handle that differs from the stored one is normalized (spaces, a leading "@",
+        // a pasted venmo.com link) and must then be a Venmo username - it ends up in a
+        // payment link. One sent back unchanged is left exactly as stored, so a handle
+        // that predates this rule never blocks saving the rest of the profile.
+        if (request.VenmoHandle != null && request.VenmoHandle != user.VenmoHandle)
+            user.VenmoHandle = VenmoHandleValidator.Normalize(request.VenmoHandle);
 
         if (request.DLeagueTeam != null)
         {

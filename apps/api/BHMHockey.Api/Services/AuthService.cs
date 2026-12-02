@@ -46,7 +46,7 @@ public class AuthService : IAuthService
             LastName = request.LastName,
             PhoneNumber = request.PhoneNumber,
             Positions = request.Positions,
-            VenmoHandle = request.VenmoHandle,
+            VenmoHandle = VenmoHandleValidator.Normalize(request.VenmoHandle), // throws InvalidOperationException (400) unless a Venmo username; blank -> null
             Role = "Player"
         };
 
