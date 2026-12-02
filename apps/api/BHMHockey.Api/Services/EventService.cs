@@ -613,6 +613,12 @@ public class EventService : IEventService
     /// <summary>The refusal given when someone is put on a game that <see cref="HasEnded"/>.</summary>
     public const string GameOverMessage = "This game has already been played";
 
+    /// <summary>The refusal a player gets when signing up for a cancelled game.</summary>
+    public const string EventCancelledMessage = "This event has been cancelled";
+
+    /// <summary>The refusal a deactivated account gets when signing up (same words as login).</summary>
+    public const string AccountDeactivatedMessage = "This account has been deleted";
+
     public async Task<RegistrationResultDto> RegisterAsync(Guid eventId, Guid userId, string? position = null)
     {
         var evt = await _context.Events
@@ -623,6 +629,29 @@ public class EventService : IEventService
         if (evt == null)
         {
             throw new InvalidOperationException("Event not found");
+        }
+
+        // A player may only sign up for a game they are allowed to see: the same rule
+        // GetByIdAsync applies (CanUserSeeEventAsync). A game they cannot see answers
+        // exactly like one that does not exist. Organizer-driven paths (add-player,
+        // auto-roster, move-to-roster, guests) do not come through here.
+        var registrantSubscribedOrgIds = evt.OrganizationId.HasValue
+            ? await _context.OrganizationSubscriptions
+                .Where(s => s.UserId == userId && s.OrganizationId == evt.OrganizationId.Value)
+                .Select(s => s.OrganizationId)
+                .ToListAsync()
+            : new List<Guid>();
+        if (!await CanUserSeeEventAsync(evt, userId, registrantSubscribedOrgIds))
+        {
+            _logger.LogWarning("Registration blocked for event {EventId}: user {UserId} is not allowed to see it", eventId, userId);
+            throw new InvalidOperationException("Event not found");
+        }
+
+        // A cancelled game takes no sign-ups
+        if (evt.Status == "Cancelled")
+        {
+            _logger.LogWarning("Registration blocked for event {EventId}: the event has been cancelled", eventId);
+            throw new InvalidOperationException(EventCancelledMessage);
         }
 
         // Drafts are not open for signups yet. Organizers place players directly
@@ -653,6 +682,13 @@ public class EventService : IEventService
         if (user == null)
         {
             throw new InvalidOperationException("User not found");
+        }
+
+        // A deactivated (deleted) account cannot sign up, even while its token still works
+        if (!user.IsActive)
+        {
+            _logger.LogWarning("Registration blocked for event {EventId}: account {UserId} is deactivated", eventId, userId);
+            throw new InvalidOperationException(AccountDeactivatedMessage);
         }
 
         // Determine the position to register with

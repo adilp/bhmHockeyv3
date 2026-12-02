@@ -5704,8 +5704,10 @@ public class EventServiceTests : IDisposable
 
         var act = async () => await _sut.RegisterAsync(evt.Id, player.Id);
 
+        // A draft is invisible to everyone but its managers, and sign-up now follows
+        // visibility: a player who cannot see the game is told what a missing game says
         (await act.Should().ThrowAsync<InvalidOperationException>())
-            .WithMessage("*hasn't been published*");
+            .WithMessage("Event not found");
     }
 
     [Fact]
@@ -5717,7 +5719,9 @@ public class EventServiceTests : IDisposable
 
         var act = async () => await _sut.RegisterAsync(evt.Id, creator.Id);
 
-        await act.Should().ThrowAsync<InvalidOperationException>();
+        // The manager can see the draft, so they still get the reason
+        (await act.Should().ThrowAsync<InvalidOperationException>())
+            .WithMessage("*hasn't been published*");
     }
 
     // --- Organizer-driven placement still works on a draft ---
