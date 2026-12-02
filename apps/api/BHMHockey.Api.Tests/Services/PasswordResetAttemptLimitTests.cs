@@ -72,7 +72,8 @@ public class PasswordResetAttemptLimitTests : IDisposable
         public int ClaimsAsked { get; private set; }
 
         public ServiceWithOtherRequestsInFlight(AppDbContext context, IEmailSender email, IConfiguration config)
-            : base(context, email, config, NullLogger<PasswordResetService>.Instance) { }
+            : base(context, email, config, Moq.Mock.Of<IAccountSessionService>(), NullLogger<PasswordResetService>.Instance,
+                BHMHockey.Api.Tests.Security.TestSecurity.NewThrottle()) { }
 
         protected override async Task<bool> TryClaimCodeAttemptAsync(PasswordResetToken reset, DateTime now)
         {
@@ -269,7 +270,7 @@ public class PasswordResetAttemptLimitTests : IDisposable
 
         var act = async () => await sut.ConfirmResetAsync(new ConfirmPasswordResetRequest("12345", Email: user.Email, Code: code));
 
-        (await act.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*at least 6*");
+        (await act.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*at least 8*");
         sut.ClaimsAsked.Should().Be(0);
         (await StoredRow()).FailedAttempts.Should().Be(0);
     }

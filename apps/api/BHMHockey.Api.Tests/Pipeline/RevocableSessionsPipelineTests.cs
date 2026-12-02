@@ -23,7 +23,7 @@ namespace BHMHockey.Api.Tests.Pipeline;
 /// </summary>
 public class RevocableSessionsPipelineTests : IDisposable
 {
-    private const string Password = "Password1!";
+    private const string Password = "Blue-Line-Pass-7";
 
     private readonly SessionApiFactory _factory = new() { ExpiryMinutes = "525600" };
     private readonly HttpClient _client;
@@ -142,7 +142,7 @@ public class RevocableSessionsPipelineTests : IDisposable
         var legacy = SessionApiFactory.LegacyToken(account.Id, account.Email, "Player");
 
         var change = await Send(HttpMethod.Post, "/api/auth/change-password", legacy,
-            new { currentPassword = Password, newPassword = "Password2!" });
+            new { currentPassword = Password, newPassword = "Red-Line-Pass-8" });
 
         change.StatusCode.Should().Be(HttpStatusCode.OK);
         (await Me(legacy)).Should().Be(HttpStatusCode.Unauthorized);
@@ -193,7 +193,7 @@ public class RevocableSessionsPipelineTests : IDisposable
         (await Me(otherDevice)).Should().Be(HttpStatusCode.OK);
 
         var response = await Send(HttpMethod.Post, "/api/auth/change-password", account.Token,
-            new { currentPassword = Password, newPassword = "Password2!" });
+            new { currentPassword = Password, newPassword = "Red-Line-Pass-8" });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var json = await Json(response);
@@ -208,7 +208,7 @@ public class RevocableSessionsPipelineTests : IDisposable
         // The old password is gone, the new one signs in
         (await Send(HttpMethod.Post, "/api/auth/login", body: new { email = account.Email, password = Password }))
             .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        (await Me(await Login(account.Email, "Password2!"))).Should().Be(HttpStatusCode.OK);
+        (await Me(await Login(account.Email, "Red-Line-Pass-8"))).Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -218,7 +218,7 @@ public class RevocableSessionsPipelineTests : IDisposable
         var otherDevice = await Login(account.Email);
 
         var response = await Send(HttpMethod.Post, "/api/auth/change-password", account.Token,
-            new { currentPassword = "not-my-password", newPassword = "Password2!" });
+            new { currentPassword = "not-my-password", newPassword = "Red-Line-Pass-8" });
 
         // A 401 here would make the app delete the saved login over a typo
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -510,7 +510,7 @@ public class RevocableSessionsPipelineTests : IDisposable
         (await AdminStats(admin.Token)).Should().Be(HttpStatusCode.ServiceUnavailable);
         (await Send(HttpMethod.Get, "/api/notifications/unread-count", admin.Token)).StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         (await Send(HttpMethod.Post, "/api/auth/logout", admin.Token)).StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
-        (await Send(HttpMethod.Post, "/api/auth/change-password", admin.Token, new { currentPassword = Password, newPassword = "Password2!" }))
+        (await Send(HttpMethod.Post, "/api/auth/change-password", admin.Token, new { currentPassword = Password, newPassword = "Red-Line-Pass-8" }))
             .StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
 
         // Nothing was done while the server could not tell who was asking
@@ -607,7 +607,7 @@ public class JwtLifetimeStartupTests
         var response = await client.PostAsJsonAsync("/api/auth/register", new
         {
             email = $"{Guid.NewGuid():N}@example.test",
-            password = "Password1!",
+            password = "Blue-Line-Pass-7",
             firstName = "Test",
             lastName = "Player"
         });

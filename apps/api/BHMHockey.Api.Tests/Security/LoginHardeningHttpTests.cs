@@ -77,6 +77,8 @@ public class LoginHardeningHttpTests
             builder.Services.AddSingleton<TimeProvider>(clock);
             builder.Services.AddSingleton(Mock.Of<INotificationService>());
             builder.Services.AddSingleton(Mock.Of<IEmailSender>());
+            // Ending other sessions is covered by the Pipeline tests, which run the real Program.cs
+            builder.Services.AddSingleton(Mock.Of<IAccountSessionService>());
             builder.Services.AddScoped<IAuthService, AuthService>();
             builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();
             builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)

@@ -135,6 +135,7 @@ public class PasswordResetService : IPasswordResetService
 
         var now = DateTime.UtcNow;
         PasswordResetToken? reset;
+        var tookCodeAttempt = false;
 
         if (!string.IsNullOrWhiteSpace(request.Token))
         {
@@ -175,6 +176,7 @@ public class PasswordResetService : IPasswordResetService
                     reset.UserId);
                 throw new InvalidOperationException(InvalidMessage);
             }
+            tookCodeAttempt = true;
 
             if (!CodeMatches(reset, request.Code.Trim()))
             {
@@ -199,7 +201,17 @@ public class PasswordResetService : IPasswordResetService
 
         // Now the rules that depend on whose account it is (their name, their
         // email). The link or code is not used up, so they can pick again.
-        PasswordPolicy.EnsureAcceptable(request.NewPassword, PasswordContext.For(user));
+        var personalProblem = PasswordPolicy.Check(request.NewPassword, PasswordContext.For(user));
+        if (personalProblem != null)
+        {
+            // The code was right, so this was not a guess: hand its attempt back,
+            // or five refused passwords would close a request whose code is known
+            if (tookCodeAttempt)
+            {
+                await ReturnCodeAttemptAsync(reset);
+            }
+            throw new InvalidOperationException(personalProblem);
+        }
 
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
         // A reset means the old password may be in someone else's hands: end
@@ -256,6 +268,28 @@ public class PasswordResetService : IPasswordResetService
         reset.FailedAttempts = stored.FailedAttempts + 1;
         await _context.SaveChangesAsync();
         return true;
+    }
+
+    /// <summary>
+    /// Gives back the attempt a correct code took, when the reset then stopped for a
+    /// reason that has nothing to do with the code. Only reachable with the right
+    /// code, so it cannot be used to buy extra guesses.
+    /// </summary>
+    private async Task ReturnCodeAttemptAsync(PasswordResetToken reset)
+    {
+        if (_context.Database.IsRelational())
+        {
+            await _context.PasswordResetTokens
+                .Where(t => t.Id == reset.Id && t.UsedAt == null && t.FailedAttempts > 0)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.FailedAttempts, t => t.FailedAttempts - 1));
+            return;
+        }
+
+        if (reset.FailedAttempts > 0)
+        {
+            reset.FailedAttempts--;
+            await _context.SaveChangesAsync();
+        }
     }
 
     /// <summary>

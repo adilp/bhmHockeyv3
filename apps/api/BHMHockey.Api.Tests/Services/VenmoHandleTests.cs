@@ -118,7 +118,7 @@ public class ProfileVenmoHandleTests : IDisposable
     {
         _context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
-        _sut = new UserService(_context);
+        _sut = new UserService(_context, Mock.Of<IAccountSessionService>());
     }
 
     public void Dispose() => _context.Dispose();
@@ -248,13 +248,15 @@ public class SignUpVenmoHandleTests : IDisposable
         config.Setup(c => c["Jwt:Issuer"]).Returns("test-issuer");
         config.Setup(c => c["Jwt:Audience"]).Returns("test-audience");
         config.Setup(c => c["Jwt:ExpiryMinutes"]).Returns("60");
-        _sut = new AuthService(_context, config.Object, Mock.Of<INotificationService>());
+        _sut = new AuthService(_context, config.Object, Mock.Of<INotificationService>(), Mock.Of<IAccountSessionService>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AuthService>.Instance,
+            BHMHockey.Api.Tests.Security.TestSecurity.NewThrottle(), TimeProvider.System);
     }
 
     public void Dispose() => _context.Dispose();
 
     private static RegisterRequest SignUp(string? venmo) => new(
-        "new.player@example.test", "Password1!", "Nia", "Newcomer", null,
+        "new.player@example.test", "Blue-Line-Pass-7", "Nia", "Newcomer", null,
         new Dictionary<string, string> { ["skater"] = "Bronze" }, venmo);
 
     [Theory]
