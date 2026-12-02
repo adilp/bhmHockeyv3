@@ -12,9 +12,15 @@ import {
 import { useRouter } from 'expo-router';
 import { authService } from '@bhmhockey/api-client';
 import { colors, spacing, radius } from '../../theme';
+import { useAuthStore } from '../../stores/authStore';
+import { MIN_PASSWORD_LENGTH, PASSWORD_HINT, getResetErrorMessage } from '../../utils/passwordReset';
+import { mustChangePasswordNow } from '../../utils/passwordChangeGate';
 
 export default function ChangePasswordScreen() {
   const router = useRouter();
+  // Signed in with an admin-issued temporary password: this screen is then the
+  // only place the app lets them be until they choose their own
+  const forced = useAuthStore((state) => mustChangePasswordNow(state.isAuthenticated, state.user));
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -28,8 +34,8 @@ export default function ChangePasswordScreen() {
       return;
     }
 
-    if (!newPassword || newPassword.length < 6) {
-      Alert.alert('Error', 'New password must be at least 6 characters');
+    if (!newPassword || newPassword.length < MIN_PASSWORD_LENGTH) {
+      Alert.alert('Error', `New password must be at least ${MIN_PASSWORD_LENGTH} characters`);
       return;
     }
 
@@ -44,31 +50,48 @@ export default function ChangePasswordScreen() {
         currentPassword,
         newPassword,
       });
+      // The server has cleared the "must change password" mark; do the same here
+      // so the app stops holding the user on this screen
+      const wasForced = forced;
+      const { user, setUser } = useAuthStore.getState();
+      if (user?.mustChangePassword) {
+        setUser({ ...user, mustChangePassword: false });
+      }
       Alert.alert('Success', 'Password changed successfully', [
-        { text: 'OK', onPress: () => router.back() },
+        { text: 'OK', onPress: () => (wasForced ? router.replace('/(tabs)') : router.back()) },
       ]);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Change password failed:', error);
-      const message = error?.response?.data?.message || 'Failed to change password';
-      Alert.alert('Error', message);
+      // The API client rejects with a plain { message, statusCode } object. The
+      // server's message says which rule the new password broke.
+      Alert.alert('Error', getResetErrorMessage(error, 'Failed to change password'));
     } finally {
       setIsLoading(false);
     }
   };
 
+  const handleSignOut = async () => {
+    await useAuthStore.getState().logout();
+    router.replace('/(auth)/login');
+  };
+
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView style={styles.container} keyboardShouldPersistTaps="handled">
       <View style={styles.header}>
         <Text style={styles.title}>Change Password</Text>
-        <Text style={styles.subtitle}>Enter your current password and choose a new one</Text>
+        <Text style={styles.subtitle} allowFontScaling={false}>
+          {forced
+            ? 'Your password was reset by an admin. Enter the temporary password you were given, then choose your own to continue.'
+            : 'Enter your current password and choose a new one'}
+        </Text>
       </View>
 
       <View style={styles.form}>
         <View style={styles.inputGroup}>
-          <Text style={styles.label}>Current Password</Text>
+          <Text style={styles.label}>{forced ? 'Temporary Password' : 'Current Password'}</Text>
           <TextInput
             style={styles.input}
-            placeholder="Enter current password"
+            placeholder={forced ? 'Enter the temporary password' : 'Enter current password'}
             placeholderTextColor={colors.text.muted}
             value={currentPassword}
             onChangeText={setCurrentPassword}
@@ -81,13 +104,14 @@ export default function ChangePasswordScreen() {
           <Text style={styles.label}>New Password</Text>
           <TextInput
             style={styles.input}
-            placeholder="Enter new password (min 6 characters)"
+            placeholder={`Enter new password (min ${MIN_PASSWORD_LENGTH} characters)`}
             placeholderTextColor={colors.text.muted}
             value={newPassword}
             onChangeText={setNewPassword}
             secureTextEntry
             autoCapitalize="none"
           />
+          <Text style={styles.hint} allowFontScaling={false}>{PASSWORD_HINT}</Text>
         </View>
 
         <View style={styles.inputGroup}>
@@ -115,13 +139,21 @@ export default function ChangePasswordScreen() {
           )}
         </TouchableOpacity>
 
-        <TouchableOpacity
-          style={styles.cancelButton}
-          onPress={() => router.back()}
-          disabled={isLoading}
-        >
-          <Text style={styles.cancelButtonText}>Cancel</Text>
-        </TouchableOpacity>
+        {forced ? (
+          // No way back into the app from here, but never a dead end: someone who
+          // has lost the temporary password can sign out and use Forgot Password
+          <TouchableOpacity style={styles.cancelButton} onPress={handleSignOut} disabled={isLoading}>
+            <Text style={styles.cancelButtonText}>Sign Out</Text>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            style={styles.cancelButton}
+            onPress={() => router.back()}
+            disabled={isLoading}
+          >
+            <Text style={styles.cancelButtonText}>Cancel</Text>
+          </TouchableOpacity>
+        )}
       </View>
     </ScrollView>
   );
@@ -168,6 +200,11 @@ const styles = StyleSheet.create({
     color: colors.text.primary,
     borderWidth: 1,
     borderColor: colors.border.default,
+  },
+  hint: {
+    fontSize: 12,
+    color: colors.text.muted,
+    marginTop: spacing.xs,
   },
   submitButton: {
     backgroundColor: colors.primary.teal,

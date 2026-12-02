@@ -17,6 +17,7 @@ import { authService } from '@bhmhockey/api-client';
 import { useAuthStore } from '../../stores/authStore';
 import { colors, spacing, radius } from '../../theme';
 import { EMAIL_PASSWORD_RESET_ENABLED } from '../../config/features';
+import { routeAfterSignIn } from '../../utils/passwordChangeGate';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -66,7 +67,8 @@ export default function LoginScreen() {
     try {
       setLoading(true);
       await login({ email, password });
-      router.replace('/(tabs)');
+      // Straight to Change Password when signed in with a temporary password
+      router.replace(routeAfterSignIn(useAuthStore.getState().user));
     } catch (error: any) {
       console.error('Login error:', error);
       Alert.alert(

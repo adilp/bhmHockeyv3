@@ -110,7 +110,7 @@ export default function AdminScreen() {
               );
             } catch (error: any) {
               console.error('Password reset failed:', error);
-              const message = error?.response?.data?.message || 'Failed to reset password';
+              const message = error?.message || 'Failed to reset password';
               Alert.alert('Error', message);
             } finally {
               setIsResetting(null);
@@ -225,6 +225,8 @@ export default function AdminScreen() {
               <Text style={styles.passwordLabel}>Temporary Password (tap to copy):</Text>
               <Text style={styles.passwordValue}>{lastResetResult.temporaryPassword}</Text>
             </TouchableOpacity>
+            {/* From the server: how long it works and that the user must replace it */}
+            <Text style={styles.resetNote} allowFontScaling={false}>{lastResetResult.message}</Text>
           </View>
         )}
 
@@ -428,6 +430,11 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: colors.primary.teal,
     fontFamily: 'monospace',
+  },
+  resetNote: {
+    fontSize: 12,
+    color: colors.text.muted,
+    marginTop: spacing.sm,
   },
   userCard: {
     backgroundColor: colors.bg.dark,

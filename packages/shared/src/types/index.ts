@@ -17,6 +17,9 @@ export interface User {
   badges?: UserBadgeDto[];    // Top 3 badges by displayOrder
   totalBadgeCount?: number;   // Total badges user has earned
   isGhostPlayer?: boolean;
+  // Only on the signed-in user's own account (login response and GET /users/me):
+  // true while their password is an admin-issued temporary one
+  mustChangePassword?: boolean;
 }
 
 export type UserRole = 'Player' | 'Organizer' | 'Admin';

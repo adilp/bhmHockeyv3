@@ -1,4 +1,4 @@
-import { Stack } from 'expo-router';
+import { Stack, useRouter, useSegments } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { Text, TextInput, View, AppState, Alert } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,6 +29,7 @@ import {
   handleDeepLink,
 } from '../utils/deepLinks';
 import { useOtaUpdates } from '../hooks';
+import { CHANGE_PASSWORD_ROUTE, shouldRedirectToChangePassword } from '../utils/passwordChangeGate';
 
 // Disable font scaling globally to prevent text overflow on devices with large font settings
 // This must be set before any components render
@@ -53,6 +54,18 @@ function RootLayoutContent() {
   const fetchPendingWaivers = useWaiverStore((state) => state.fetchPendingWaivers);
 
   useOtaUpdates();
+
+  // Signed in with an admin-issued temporary password: keep the user on Change
+  // Password until it is replaced. Runs on every navigation, so a notification
+  // tap or deep link cannot lead around it.
+  const router = useRouter();
+  const segments = useSegments();
+  const currentUser = useAuthStore((state) => state.user);
+  useEffect(() => {
+    if (shouldRedirectToChangePassword(isAuthenticated, currentUser, segments)) {
+      router.replace(CHANGE_PASSWORD_ROUTE);
+    }
+  }, [isAuthenticated, currentUser, segments, router]);
   const notificationListener = useRef<Notifications.Subscription | null>(null);
   const responseListener = useRef<Notifications.Subscription | null>(null);
   const lastHandledNotificationId = useRef<string | null>(null);
