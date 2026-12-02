@@ -190,8 +190,28 @@ public class UserService : IUserService
             throw new InvalidOperationException("User not found");
         }
 
+        var now = DateTime.UtcNow;
+
+        // A push token names a device, and a device has one signed-in account.
+        // Whoever saves the token now is the one using the phone, so every other
+        // account that still holds it (the person who was signed in before) gives
+        // it up - otherwise their notifications keep arriving on this device.
+        // Saved together with the caller's token: one SaveChanges, one transaction.
+        if (!string.IsNullOrEmpty(pushToken))
+        {
+            var previousHolders = await _context.Users
+                .Where(u => u.Id != userId && u.PushToken == pushToken)
+                .ToListAsync();
+
+            foreach (var previousHolder in previousHolders)
+            {
+                previousHolder.PushToken = null;
+                previousHolder.UpdatedAt = now;
+            }
+        }
+
         user.PushToken = pushToken;
-        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedAt = now;
 
         await _context.SaveChangesAsync();
     }
