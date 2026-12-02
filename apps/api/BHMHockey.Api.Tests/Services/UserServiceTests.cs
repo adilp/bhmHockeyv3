@@ -26,7 +26,8 @@ public class UserServiceTests : IDisposable
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
         _context = new AppDbContext(options);
-        _sut = new UserService(_context, _mockSessions.Object, _mockEventService.Object);
+        _sut = new UserService(_context, _mockSessions.Object, _mockEventService.Object,
+            BHMHockey.Api.Tests.Security.TestSecurity.NoSettings());
     }
 
     public void Dispose()

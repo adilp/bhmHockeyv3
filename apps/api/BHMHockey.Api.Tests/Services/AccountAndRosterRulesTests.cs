@@ -49,7 +49,7 @@ public class AccountAndRosterRulesTests : IDisposable
             _context, _adminService, _notifications.Object, Mock.Of<ILogger<OrganizationJoinRequestService>>());
         _organizations = new OrganizationService(
             _context, _adminService, waivers, _events, joinRequests, Mock.Of<ILogger<OrganizationService>>());
-        _users = new UserService(_context, Mock.Of<IAccountSessionService>(), _events);
+        _users = new UserService(_context, Mock.Of<IAccountSessionService>(), _events, TestSecurity.NoSettings());
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -60,7 +60,8 @@ public class AccountAndRosterRulesTests : IDisposable
         }).Build();
         _auth = new AuthService(
             _context, configuration, _notifications.Object, Mock.Of<IAccountSessionService>(),
-            Mock.Of<ILogger<AuthService>>(), TestSecurity.NewThrottle(), TimeProvider.System);
+            Mock.Of<ILogger<AuthService>>(), TestSecurity.NewThrottle(), TimeProvider.System,
+            TestSecurity.VerificationOff(), Mock.Of<IPasswordResetService>());
     }
 
     public void Dispose() => _context.Dispose();

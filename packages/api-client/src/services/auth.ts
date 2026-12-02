@@ -10,6 +10,7 @@ import type {
   PasswordResetRequest,
   ConfirmPasswordResetRequest,
   PasswordResetMessageResponse,
+  EmailVerificationResponse,
 } from '@bhmhockey/shared';
 import { apiClient, withTokenRotation } from '../client';
 import { authStorage } from '../storage/auth';
@@ -127,6 +128,29 @@ export const authService = {
     const response = await apiClient.instance.post<PasswordResetMessageResponse>(
       '/auth/password-reset/confirm',
       data
+    );
+    return response.data;
+  },
+
+  /**
+   * Email the signed-in account a fresh confirmation link and code.
+   * Rejects with the server's message when asked too often.
+   */
+  async sendVerificationEmail(): Promise<EmailVerificationResponse> {
+    const response = await apiClient.instance.post<EmailVerificationResponse>(
+      '/auth/email-verification/send'
+    );
+    return response.data;
+  },
+
+  /**
+   * Confirm the signed-in account's email address with the 6-digit code.
+   * Rejects with the server's message when the code is wrong or expired.
+   */
+  async confirmEmail(code: string): Promise<EmailVerificationResponse> {
+    const response = await apiClient.instance.post<EmailVerificationResponse>(
+      '/auth/email-verification/confirm',
+      { code }
     );
     return response.data;
   },

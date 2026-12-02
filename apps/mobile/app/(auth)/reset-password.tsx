@@ -38,10 +38,13 @@ type Step = 'email' | 'code' | 'link';
 
 export default function ResetPasswordScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ token?: string; email?: string }>();
+  const params = useLocalSearchParams<{ token?: string; email?: string; sent?: string }>();
   const linkToken = typeof params.token === 'string' && params.token.length > 0 ? params.token : null;
 
-  const [step, setStep] = useState<Step>(linkToken ? 'link' : 'email');
+  // `sent=1`: the email is already on its way (sign-up with a deleted account's
+  // address sends one), so start where the code is typed
+  const alreadySent = params.sent === '1' && typeof params.email === 'string' && params.email.length > 0;
+  const [step, setStep] = useState<Step>(linkToken ? 'link' : alreadySent ? 'code' : 'email');
   const [email, setEmail] = useState(typeof params.email === 'string' ? params.email : '');
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');

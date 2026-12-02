@@ -31,13 +31,21 @@ public record UserDto(
 /// </summary>
 public record AccountUserDto : UserDto
 {
-    public AccountUserDto(UserDto user, bool mustChangePassword) : base(user)
+    public AccountUserDto(UserDto user, bool mustChangePassword, bool emailVerified = true) : base(user)
     {
         MustChangePassword = mustChangePassword;
+        EmailVerified = emailVerified;
     }
 
     /// <summary>True while the password is an admin-issued temporary one. Older app versions ignore it.</summary>
     public bool MustChangePassword { get; init; }
+
+    /// <summary>
+    /// False while the account still has to confirm its email address (see
+    /// EmailVerificationGate). True when it has, or when confirmation is switched
+    /// off. Older app versions ignore it.
+    /// </summary>
+    public bool EmailVerified { get; init; }
 }
 
 public record UpdateUserProfileRequest(

@@ -57,7 +57,8 @@ public class AuthServiceHardeningTests : IDisposable
 
         var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         return new AuthService(_context, config, Mock.Of<INotificationService>(), Mock.Of<IAccountSessionService>(),
-            NullLogger<AuthService>.Instance, _throttle, _clock);
+            NullLogger<AuthService>.Instance, _throttle, _clock,
+            TestSecurity.VerificationOff(), Mock.Of<IPasswordResetService>());
     }
 
     /// <summary>An account as it already exists in the database - created directly, so no sign-up rule is involved.</summary>

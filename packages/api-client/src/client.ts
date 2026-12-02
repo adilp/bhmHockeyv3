@@ -106,6 +106,10 @@ export function initializeApiClient(config: ApiClientConfig): void {
         statusCode: error.response?.status || 500,
         errors: error.response?.data?.errors,
       };
+      const code = error.response?.data?.code;
+      if (typeof code === 'string') {
+        apiError.code = code;
+      }
 
       return Promise.reject(apiError);
     }

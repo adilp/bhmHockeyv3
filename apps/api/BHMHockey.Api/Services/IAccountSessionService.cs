@@ -10,12 +10,13 @@ public sealed record AccountSessionState(
     bool IsActive,
     string Role,
     int TokenVersion,
-    IReadOnlySet<string> RevokedTokenIds);
+    IReadOnlySet<string> RevokedTokenIds,
+    bool EmailVerified = true);
 
 /// <summary>The verdict on one token. Role is the account's current role when valid.</summary>
-public readonly record struct SessionCheck(bool IsValid, string? Role, string? FailureReason)
+public readonly record struct SessionCheck(bool IsValid, string? Role, string? FailureReason, bool EmailVerified = true)
 {
-    public static SessionCheck Valid(string role) => new(true, role, null);
+    public static SessionCheck Valid(string role, bool emailVerified = true) => new(true, role, null, emailVerified);
     public static SessionCheck Rejected(string reason) => new(false, null, reason);
 }
 

@@ -35,7 +35,15 @@ export function shouldRedirectToChangePassword(
   return mustChangePasswordNow(isAuthenticated, user) && !isOnChangePasswordScreen(segments);
 }
 
-/** Where to go once signed in. */
-export function routeAfterSignIn(user: GateUser | null | undefined): '/settings/change-password' | '/(tabs)' {
-  return user?.mustChangePassword === true ? CHANGE_PASSWORD_ROUTE : '/(tabs)';
+/**
+ * Where to go once signed in: a forced password change first, then confirming
+ * the email address (see emailVerificationGate.ts), otherwise the app.
+ */
+export function routeAfterSignIn(
+  user: (GateUser & { emailVerified?: boolean }) | null | undefined
+): '/settings/change-password' | '/verify-email' | '/(tabs)' {
+  if (user?.mustChangePassword === true) {
+    return CHANGE_PASSWORD_ROUTE;
+  }
+  return user?.emailVerified === false ? '/verify-email' : '/(tabs)';
 }

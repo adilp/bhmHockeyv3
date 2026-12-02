@@ -45,6 +45,13 @@ public class User
     // When the admin-issued temporary password stops working for login.
     // Null whenever the current password is one the user chose.
     public DateTime? TemporaryPasswordExpiresAt { get; set; }
+
+    // When the person proved the email address is theirs (the link or code from
+    // the sign-up email, or a completed email password reset). Null = not yet.
+    // Accounts that existed before this was introduced were marked verified by
+    // the migration. See Security/EmailVerificationGate.cs for what an
+    // unverified account may do.
+    public DateTime? EmailVerifiedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

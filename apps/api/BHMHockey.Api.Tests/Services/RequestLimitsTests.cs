@@ -53,7 +53,8 @@ public class RequestLimitsTests : IDisposable
         _events = new EventService(_context, push, admins,
             new WaitlistService(_context, push, NullLogger<WaitlistService>.Instance),
             _waivers, NullLogger<EventService>.Instance);
-        _users = new UserService(_context, Mock.Of<IAccountSessionService>(), Mock.Of<IEventService>());
+        _users = new UserService(_context, Mock.Of<IAccountSessionService>(), Mock.Of<IEventService>(),
+            BHMHockey.Api.Tests.Security.TestSecurity.NoSettings());
         _organizations = new OrganizationService(_context, admins, _waivers, _events,
             Mock.Of<IOrganizationJoinRequestService>(), NullLogger<OrganizationService>.Instance);
         _badges = new BadgeService(_context, admins, NullLogger<BadgeService>.Instance);

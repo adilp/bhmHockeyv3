@@ -30,4 +30,21 @@ public static class TestSecurity
         new(Options.Create(options ?? new LoginSecurityOptions()), clock ?? TimeProvider.System);
 
     public static ClientAddress Address(string ip) => new(IPAddress.Parse(ip));
+
+    /// <summary>Configuration with nothing set: every setting takes its default.</summary>
+    public static Microsoft.Extensions.Configuration.IConfiguration NoSettings() =>
+        new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
+
+    /// <summary>
+    /// Email confirmation switched off (EmailVerification:Required=false), for
+    /// tests about something else: sign-up sends nothing and accounts start
+    /// confirmed. The confirmation rules have their own tests.
+    /// </summary>
+    public static BHMHockey.Api.Services.IEmailVerificationService VerificationOff()
+    {
+        var mock = new Moq.Mock<BHMHockey.Api.Services.IEmailVerificationService>();
+        mock.SetupGet(v => v.IsRequired).Returns(false);
+        mock.Setup(v => v.IsVerified(Moq.It.IsAny<BHMHockey.Api.Models.Entities.User>())).Returns(true);
+        return mock.Object;
+    }
 }

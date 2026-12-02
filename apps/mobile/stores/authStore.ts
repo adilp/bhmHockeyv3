@@ -27,6 +27,19 @@ interface AuthState {
   /** Drop the saved login without calling the server (which may be unreachable). */
   forgetSession: () => Promise<void>;
   setUser: (user: User) => void;
+  /**
+   * Confirms the account's email address with the code from the email.
+   * Rejects with the server's `ApiError` (wrong or expired code).
+   */
+  confirmEmail: (code: string) => Promise<void>;
+  /** Emails a fresh link and code; resolves with the server's sentence. Rejects with its `ApiError` when asked too often. */
+  resendVerificationEmail: () => Promise<string>;
+  /**
+   * Re-reads the account from the server - used to notice that the email was
+   * confirmed from the link, outside the app. Any failure is ignored: unlike
+   * `checkAuth`, this never ends or suspends the session.
+   */
+  refreshUser: () => Promise<void>;
 }
 
 /**
@@ -42,7 +55,7 @@ function isSessionRejected(error: unknown): boolean {
   );
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   isLoading: true,
   isAuthenticated: false,
@@ -138,5 +151,34 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   setUser: (user: User) => {
     set({ user });
+  },
+
+  confirmEmail: async (code: string) => {
+    await authService.confirmEmail(code);
+    const user = get().user;
+    if (user) {
+      set({ user: { ...user, emailVerified: true } });
+    }
+  },
+
+  resendVerificationEmail: async () => {
+    const response = await authService.sendVerificationEmail();
+    const user = get().user;
+    if (response.emailVerified && user) {
+      // Confirmed in the meantime (the link, another device)
+      set({ user: { ...user, emailVerified: true } });
+    }
+    return response.message;
+  },
+
+  refreshUser: async () => {
+    try {
+      const user = await authService.getCurrentUser();
+      if (get().isAuthenticated) {
+        set({ user });
+      }
+    } catch {
+      // A 401 is handled by the API client; anything else says nothing new
+    }
   },
 }));

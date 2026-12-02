@@ -31,6 +31,7 @@ npx expo start                 # Or directly in apps/mobile
                        is on an admin-issued temporary password)
 /(auth)/login        → Login screen
 /(auth)/register     → Register screen
+/verify-email        → Confirm Email (a new account is kept here until it confirms)
 /(tabs)/home         → Home tab (upcoming events)
 /(tabs)/orgs         → Organizations tab
 /(tabs)/events       → Events tab
@@ -74,6 +75,11 @@ catch (error) {
 ### Passwords
 - `utils/passwordReset.ts` holds `MIN_PASSWORD_LENGTH` (8, matching the API) and `PASSWORD_HINT`; use them instead of typing the number into a screen. The API has more rules (common passwords, passwords built from the user's name) and its message must be shown as-is
 - `User.mustChangePassword` (login response and `GET /users/me`) means the account is on an admin-issued temporary password. `utils/passwordChangeGate.ts` decides the routing; the guard in `app/_layout.tsx` keeps the user on Change Password until the flag clears
+
+### Confirming the email address
+- `User.emailVerified === false` (sign-up and login responses, `GET /users/me`) means a new account has not confirmed its email yet. The server then refuses everything but reads and self-service with a 403. `utils/emailVerificationGate.ts` decides the routing; the guard in `app/_layout.tsx` keeps the user on `app/verify-email.tsx` until it clears. Absent or `true` means confirmed - never treat a missing value as unconfirmed
+- The screen takes the 6-digit code, can ask for a new email, and re-reads the account when the app returns to the foreground (the emailed link is confirmed in a browser). Use `useAuthStore().confirmEmail / resendVerificationEmail / refreshUser`
+- Sign-up with the email of a deleted account is refused with `ApiError.code === ACCOUNT_RESTORE_EMAIL_SENT`: the server has emailed a link and code, and `register.tsx` sends the person to the reset-password screen (`sent=1`) where the code and a new password bring the account back
 
 ### Sessions and 401
 - Any 401 makes the API client delete the saved login and send the user to the login screen (`onAuthError` in `app/_layout.tsx`). The exception is a 401 for a request that was sent with a token that has since been replaced - that one is ignored (`packages/api-client/src/client.ts`)
