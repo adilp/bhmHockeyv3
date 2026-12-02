@@ -20,6 +20,7 @@ namespace BHMHockey.Api.Tests.Services;
 /// password" tries. Every rule is tested with the case it must NOT break next
 /// to it - above all, that existing passwords keep working.
 /// </summary>
+[Collection(TimingSensitiveCollection.Name)] // holds a test that compares running times
 public class AuthServiceHardeningTests : IDisposable
 {
     private const string WrongCredentials = "Invalid email or password";
@@ -211,29 +212,63 @@ public class AuthServiceHardeningTests : IDisposable
     public async Task Login_UnknownEmail_TakesAsLongAsAWrongPassword()
     {
         // The point of the dummy hash: response time must not say which emails exist.
-        // Best of several runs each, compared as a ratio, so machine speed does not matter.
+        //
+        // This compares running times on a machine that is also doing other things,
+        // and other work only ever makes a sample SLOWER. The first version timed
+        // one case after another, so a busy spell could land on just one of them
+        // and fail the test with nothing wrong. Hence:
+        //  - the class runs on its own (TimingSensitiveCollection), not next to
+        //    other test classes;
+        //  - the three cases are sampled in turn, round after round, so a busy
+        //    spell hits all three alike;
+        //  - each case is judged by its fastest sample, compared as a ratio, so
+        //    machine speed does not matter;
+        //  - a measurement that comes out wrong is taken again before failing.
+        // None of this can hide the real fault. Without the dummy hash an unknown
+        // email answers about a hundred times faster than a wrong password, in
+        // every sample of every measurement.
+        const int rounds = 6;
+        const int measurements = 3;
+        const double leastShareOfAHash = 0.5;
+
         await ExistingUser("real@example.test", "abc123", workFactor: 11); // the library default, as in production
         var ghost = await ExistingUser("ghost_time@placeholder.bhmhockey", "", ghost: true, rawHash: "");
+        var emails = new[] { "real@example.test", "nobody@example.test", ghost.Email };
 
-        async Task<double> Fastest(string email)
+        async Task<double> TimeOneLogin(string email)
         {
-            var best = double.MaxValue;
-            for (var i = 0; i < 4; i++)
-            {
-                var watch = Stopwatch.StartNew();
-                try { await _sut.LoginAsync(new LoginRequest(email, "wrong-password")); } catch (UnauthorizedAccessException) { }
-                best = Math.Min(best, watch.Elapsed.TotalMilliseconds);
-            }
-            return best;
+            var watch = Stopwatch.StartNew();
+            try { await _sut.LoginAsync(new LoginRequest(email, "wrong-password")); } catch (UnauthorizedAccessException) { }
+            return watch.Elapsed.TotalMilliseconds;
         }
 
-        await Fastest("warm-up@example.test");
-        var wrongPassword = await Fastest("real@example.test");
-        var unknownEmail = await Fastest("nobody@example.test");
-        var ghostEmail = await Fastest(ghost.Email);
+        // Warm up every path (first-use costs, the dummy hash being generated)
+        foreach (var email in emails)
+        {
+            await TimeOneLogin(email);
+        }
 
-        unknownEmail.Should().BeGreaterThan(wrongPassword * 0.5, "an unknown email must still do a hash's worth of work");
-        ghostEmail.Should().BeGreaterThan(wrongPassword * 0.5, "so must a guest player's email");
+        double wrongPassword = 0, unknownEmail = 0, ghostEmail = 0;
+        for (var measurement = 1; measurement <= measurements; measurement++)
+        {
+            var fastest = new[] { double.MaxValue, double.MaxValue, double.MaxValue };
+            for (var round = 0; round < rounds; round++)
+            {
+                for (var i = 0; i < emails.Length; i++)
+                {
+                    fastest[i] = Math.Min(fastest[i], await TimeOneLogin(emails[i]));
+                }
+            }
+
+            (wrongPassword, unknownEmail, ghostEmail) = (fastest[0], fastest[1], fastest[2]);
+            if (unknownEmail > wrongPassword * leastShareOfAHash && ghostEmail > wrongPassword * leastShareOfAHash)
+            {
+                return;
+            }
+        }
+
+        unknownEmail.Should().BeGreaterThan(wrongPassword * leastShareOfAHash, "an unknown email must still do a hash's worth of work");
+        ghostEmail.Should().BeGreaterThan(wrongPassword * leastShareOfAHash, "so must a guest player's email");
     }
 
     [Fact]
