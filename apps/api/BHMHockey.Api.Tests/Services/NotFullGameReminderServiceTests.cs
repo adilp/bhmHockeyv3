@@ -15,8 +15,13 @@ namespace BHMHockey.Api.Tests.Services;
 /// - Events are correctly selected based on timing, status, and capacity
 /// - Goalies are excluded from capacity calculations (matching EventService)
 /// - Recipients are filtered by activity, ghost status, push tokens, and registration
-/// - Org events scope to subscribers; public events scope to all eligible users
+/// - A game reminds only its own organization's subscribers who have notifications on,
+///   whatever its visibility; a standalone game is never broadcast
 /// - Sentinel prevents duplicate sends and resets on event date change
+///
+/// Unless a test says otherwise, CreateTestUser subscribes the user to one shared
+/// organization and CreateTestEvent puts the game in it, so the timing, capacity and
+/// recipient-filter tests exercise the one audience a reminder can have.
 /// </summary>
 public class NotFullGameReminderServiceTests : IDisposable
 {
@@ -45,11 +50,33 @@ public class NotFullGameReminderServiceTests : IDisposable
 
     #region Helper Methods
 
+    private Organization? _sharedOrg;
+
+    /// <summary>The organization tests share unless they build their own.</summary>
+    private async Task<Organization> SharedOrg()
+    {
+        if (_sharedOrg == null)
+        {
+            _sharedOrg = new Organization
+            {
+                Id = Guid.NewGuid(),
+                Name = "Shared Test Org",
+                CreatorId = Guid.NewGuid(),
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            };
+            _context.Organizations.Add(_sharedOrg);
+            await _context.SaveChangesAsync();
+        }
+        return _sharedOrg;
+    }
+
     private async Task<User> CreateTestUser(
         string email = "test@example.com",
         string? pushToken = "auto",
         bool isActive = true,
-        bool isGhostPlayer = false)
+        bool isGhostPlayer = false,
+        bool subscribeToSharedOrg = true)
     {
         var user = new User
         {
@@ -67,6 +94,10 @@ public class NotFullGameReminderServiceTests : IDisposable
         };
         _context.Users.Add(user);
         await _context.SaveChangesAsync();
+        if (subscribeToSharedOrg)
+        {
+            await CreateSubscription((await SharedOrg()).Id, user.Id);
+        }
         return user;
     }
 
@@ -109,13 +140,15 @@ public class NotFullGameReminderServiceTests : IDisposable
         Guid? organizationId = null,
         DateTime? eventDate = null,
         DateTime? notFullReminderSentAt = null,
-        DateTime? registrationDeadline = null)
+        DateTime? registrationDeadline = null,
+        bool standalone = false)
     {
         var evt = new Event
         {
             Id = Guid.NewGuid(),
             CreatorId = creatorId,
-            OrganizationId = organizationId,
+            // No organization only when a test asks for a standalone game
+            OrganizationId = standalone ? null : organizationId ?? (await SharedOrg()).Id,
             MaxPlayers = maxPlayers,
             Status = status,
             Visibility = visibility,
@@ -587,25 +620,114 @@ public class NotFullGameReminderServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task SendNotFullRemindersAsync_PublicEvent_SendsToAllEligibleUsers()
+    public async Task SendNotFullRemindersAsync_PublicOrgEvent_SendsOnlyToThatOrgsSubscribersWithNotificationsOn()
     {
-        var creator = await CreateTestUser("creator@test.com");
-        var user1 = await CreateTestUser("user1@test.com");
-        var user2 = await CreateTestUser("user2@test.com");
+        // Was SendNotFullRemindersAsync_PublicEvent_SendsToAllEligibleUsers, which asserted
+        // that a Public game pushed to every account with a push token. A Public game that
+        // belongs to an organization now reminds that organization's subscribers and nobody
+        // else, and leaves out a subscriber who switched its notifications off.
+        var creator = await CreateTestUser("creator@test.com", subscribeToSharedOrg: false);
+        var org = await CreateTestOrganization(creator.Id);
+        var subscriber = await CreateTestUser("subscriber@test.com", subscribeToSharedOrg: false);
+        var muted = await CreateTestUser("muted@test.com", subscribeToSharedOrg: false);
+        var stranger = await CreateTestUser("stranger@test.com", subscribeToSharedOrg: false);
+        var otherOrgMember = await CreateTestUser("elsewhere@test.com"); // subscribed to a different org
 
-        var evt = await CreateTestEvent(creator.Id,
+        await CreateSubscription(org.Id, subscriber.Id);
+        await CreateSubscription(org.Id, muted.Id, notificationEnabled: false);
+
+        await CreateTestEvent(creator.Id,
             visibility: "Public",
+            organizationId: org.Id,
             eventDate: DateTime.UtcNow.AddHours(47));
 
         await _sut.SendNotFullRemindersAsync();
 
-        // All 3 users should receive
         _mockNotificationService.Verify(
             n => n.SendBatchPushNotificationsAsync(
-                It.Is<List<string>>(tokens => tokens.Count == 3),
+                It.Is<List<string>>(tokens =>
+                    tokens.Count == 1 &&
+                    tokens.Contains(subscriber.PushToken!) &&
+                    !tokens.Contains(muted.PushToken!) &&
+                    !tokens.Contains(stranger.PushToken!) &&
+                    !tokens.Contains(otherOrgMember.PushToken!) &&
+                    !tokens.Contains(creator.PushToken!)),
                 It.IsAny<string>(),
                 It.IsAny<string>(),
                 It.IsAny<object>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task SendNotFullRemindersAsync_OrgEventWithAnUnrecognisedVisibility_StillOnlyReachesSubscribers()
+    {
+        // Anything that is not InviteOnly used to fall through to "everyone". An older row
+        // with some other visibility value is treated like any other game of its organization.
+        var creator = await CreateTestUser("creator@test.com", subscribeToSharedOrg: false);
+        var org = await CreateTestOrganization(creator.Id);
+        var subscriber = await CreateTestUser("subscriber@test.com", subscribeToSharedOrg: false);
+        var stranger = await CreateTestUser("stranger@test.com", subscribeToSharedOrg: false);
+        await CreateSubscription(org.Id, subscriber.Id);
+
+        await CreateTestEvent(creator.Id,
+            visibility: "SomethingOld",
+            organizationId: org.Id,
+            eventDate: DateTime.UtcNow.AddHours(47));
+
+        await _sut.SendNotFullRemindersAsync();
+
+        _mockNotificationService.Verify(
+            n => n.SendBatchPushNotificationsAsync(
+                It.Is<List<string>>(tokens => tokens.Count == 1 && tokens.Contains(subscriber.PushToken!)),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<object>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task SendNotFullRemindersAsync_StandaloneGame_SendsNothing_AndIsMarkedHandled()
+    {
+        // A game with no organization has no subscribers, so it is not announced to the
+        // whole app. It is marked handled so the 15-minute job does not keep revisiting it.
+        var creator = await CreateTestUser("creator@test.com");
+        await CreateTestUser("user1@test.com");
+        await CreateTestUser("user2@test.com", subscribeToSharedOrg: false);
+
+        var evt = await CreateTestEvent(creator.Id,
+            visibility: "Public",
+            standalone: true,
+            eventDate: DateTime.UtcNow.AddHours(47));
+
+        await _sut.SendNotFullRemindersAsync();
+        await _sut.SendNotFullRemindersAsync(); // a second pass finds nothing left to do
+
+        _mockNotificationService.Verify(
+            n => n.SendBatchPushNotificationsAsync(
+                It.IsAny<List<string>>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<object>()),
+            Times.Never);
+        (await _context.Events.FindAsync(evt.Id))!.NotFullReminderSentAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task SendNotFullRemindersAsync_StandaloneGame_DoesNotHoldBackAnOrgGameInTheSamePass()
+    {
+        var creator = await CreateTestUser("creator@test.com");
+        var subscriber = await CreateTestUser("subscriber@test.com");
+        await CreateTestEvent(creator.Id, standalone: true, eventDate: DateTime.UtcNow.AddHours(46));
+        var orgGame = await CreateTestEvent(creator.Id, eventDate: DateTime.UtcNow.AddHours(47));
+
+        await _sut.SendNotFullRemindersAsync();
+
+        _mockNotificationService.Verify(
+            n => n.SendBatchPushNotificationsAsync(
+                It.Is<List<string>>(tokens => tokens.Contains(subscriber.PushToken!)),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.Is<object>(data => data.ToString()!.Contains(orgGame.Id.ToString()))),
             Times.Once);
     }
 
