@@ -62,6 +62,8 @@ public class UserService : IUserService
             throw new InvalidOperationException("User not found");
         }
 
+        RequestLimits.ValidateProfileUpdate(request, user); // sizes only, and only of fields that changed
+
         // Update fields if provided
         if (request.FirstName != null)
             user.FirstName = request.FirstName;

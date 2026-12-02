@@ -102,6 +102,7 @@ public class EventService : IEventService
         }
 
         ValidateSkillLevels(request.SkillLevels);
+        RequestLimits.ValidateNewEvent(request, DateTime.UtcNow); // sizes and ranges only
 
         // Default duration to 60 minutes if not provided
         var duration = request.Duration ?? 60;
@@ -521,6 +522,8 @@ public class EventService : IEventService
 
         // Check if user can manage this event
         if (!await CanUserManageEventAsync(evt, userId)) return null;
+
+        RequestLimits.ValidateEventUpdate(request, evt, DateTime.UtcNow); // sizes and ranges only, and only of fields that changed
 
         if (request.Name != null) evt.Name = request.Name;
         if (request.Description != null) evt.Description = request.Description;
@@ -1155,6 +1158,12 @@ public class EventService : IEventService
         var registrations = await _context.EventRegistrations
             .Where(r => r.EventId == eventId && r.Status == "Registered")
             .ToListAsync();
+
+        RequestLimits.ValidateRosterOrder(items, registrations);
+        if (slotPositionLabels != null)
+        {
+            RequestLimits.ValidateSlotPositionLabels(slotPositionLabels, (await _context.Events.FindAsync(eventId))?.SlotPositionLabels);
+        }
 
         // Update each registration
         foreach (var item in items)
@@ -2449,6 +2458,8 @@ public class EventService : IEventService
             throw new UnauthorizedAccessException("You don't have permission to manage this event");
         }
 
+        RequestLimits.ValidateGuestName(firstName, lastName);
+
         // Validate position and skill level
         var registeredPosition = NormalizePosition(position);
         var normalizedPositionKey = position.ToLowerInvariant();
@@ -2592,6 +2603,8 @@ public class EventService : IEventService
                 throw new InvalidOperationException("The roster is full for skaters. Free up a skater spot before switching this guest from Goalie to Skater.");
             }
         }
+
+        RequestLimits.ValidateGuestName(firstName, lastName, ghostUser); // a name sent back unchanged is not checked
 
         // Update ghost user fields; rebuild Positions to a single-entry dict (mirrors creation)
         ghostUser.FirstName = firstName;

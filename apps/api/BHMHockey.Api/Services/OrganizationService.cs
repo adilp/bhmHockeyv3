@@ -97,6 +97,7 @@ public class OrganizationService : IOrganizationService
             request.DefaultCost,
             request.DefaultVenue,
             request.DefaultVisibility);
+        RequestLimits.ValidateNewOrganization(request); // sizes and ranges
 
         // Check for duplicate name
         var existingOrg = await _context.Organizations
@@ -193,6 +194,7 @@ public class OrganizationService : IOrganizationService
             request.DefaultCost,
             request.DefaultVenue,
             request.DefaultVisibility);
+        RequestLimits.ValidateOrganizationUpdate(request, organization); // sizes and ranges, only of fields that changed
 
         if (request.Name != null && request.Name != organization.Name)
         {
