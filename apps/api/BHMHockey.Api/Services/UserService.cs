@@ -7,6 +7,7 @@ namespace BHMHockey.Api.Services;
 public class UserService : IUserService
 {
     private readonly AppDbContext _context;
+    private readonly IAccountSessionService _sessions;
 
     // Valid position keys and skill levels
     private static readonly HashSet<string> ValidPositionKeys = new() { "goalie", "skater" };
@@ -27,9 +28,10 @@ public class UserService : IUserService
         "D-League", "Bronze"
     };
 
-    public UserService(AppDbContext context)
+    public UserService(AppDbContext context, IAccountSessionService sessions)
     {
         _context = context;
+        _sessions = sessions;
     }
 
     public async Task<UserDto?> GetUserByIdAsync(Guid userId)
@@ -198,8 +200,16 @@ public class UserService : IUserService
         // Soft delete - deactivate the account instead of hard deleting
         // This preserves all associated data (events, organizations, registrations)
         user.IsActive = false;
+
+        // Sign the account out everywhere. Being inactive already fails the
+        // session check; the version bump keeps its old tokens dead even if the
+        // account is ever reactivated. The push token goes too: the app's own
+        // logout call comes after this and is refused, so it cannot clear it.
+        user.TokenVersion++;
+        user.PushToken = null;
         user.UpdatedAt = DateTime.UtcNow;
 
         await _context.SaveChangesAsync();
+        _sessions.Evict(user.Id);
     }
 }

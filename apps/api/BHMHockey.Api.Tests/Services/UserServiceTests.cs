@@ -4,6 +4,7 @@ using BHMHockey.Api.Models.Entities;
 using BHMHockey.Api.Services;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Moq;
 using Xunit;
 
 namespace BHMHockey.Api.Tests.Services;
@@ -15,6 +16,7 @@ namespace BHMHockey.Api.Tests.Services;
 public class UserServiceTests : IDisposable
 {
     private readonly AppDbContext _context;
+    private readonly Mock<IAccountSessionService> _mockSessions = new();
     private readonly UserService _sut;
 
     public UserServiceTests()
@@ -23,7 +25,7 @@ public class UserServiceTests : IDisposable
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
         _context = new AppDbContext(options);
-        _sut = new UserService(_context);
+        _sut = new UserService(_context, _mockSessions.Object);
     }
 
     public void Dispose()
@@ -627,6 +629,37 @@ public class UserServiceTests : IDisposable
 
         // Assert
         updatedUser!.UpdatedAt.Should().BeAfter(originalUpdatedAt);
+    }
+
+    #endregion
+
+    #region DeleteAccount Tests
+
+    [Fact]
+    public async Task DeleteAccountAsync_DeactivatesAndSignsTheAccountOutEverywhere()
+    {
+        var user = await CreateTestUser();
+        user.PushToken = "ExponentPushToken[test]";
+        await _context.SaveChangesAsync();
+
+        await _sut.DeleteAccountAsync(user.Id);
+
+        var deleted = await _context.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id);
+        deleted.IsActive.Should().BeFalse();
+        // Old tokens stay dead even if the account is ever reactivated
+        deleted.TokenVersion.Should().Be(1);
+        // A deleted account's device must stop getting its notifications
+        deleted.PushToken.Should().BeNull();
+        _mockSessions.Verify(s => s.Evict(user.Id), Times.Once);
+    }
+
+    [Fact]
+    public async Task DeleteAccountAsync_WithNonExistentUser_ThrowsAndEvictsNothing()
+    {
+        var act = () => _sut.DeleteAccountAsync(Guid.NewGuid());
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*not found*");
+        _mockSessions.Verify(s => s.Evict(It.IsAny<Guid>()), Times.Never);
     }
 
     #endregion

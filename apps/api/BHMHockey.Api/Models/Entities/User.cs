@@ -18,6 +18,14 @@ public class User
 
     public string Role { get; set; } = "Player"; // Player, Organizer, Admin
     public bool IsActive { get; set; } = true;
+
+    // Session revocation. Every login token carries the value this had when it
+    // was issued, and a token is only honoured while the two still match, so
+    // adding one here signs the account out everywhere (password change or
+    // reset, account deletion). Tokens issued before the column existed carry
+    // no value and count as 0, the column's default.
+    public int TokenVersion { get; set; } = 0;
+
     // D-League team (optional, and only meaningful for D-League players).
     // Cleared automatically when no position is D-League.
     public string? DLeagueTeam { get; set; }
