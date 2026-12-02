@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getErrorMessage } from '../utils/errors';
 import { userService } from '@bhmhockey/api-client';
 import type { UncelebratedBadgeDto } from '@bhmhockey/shared';
 import { router } from 'expo-router';
@@ -55,7 +56,7 @@ export const useCelebrationStore = create<CelebrationState>((set, get) => ({
       console.error('🎖️ [CelebrationStore] Failed to fetch uncelebrated badges:', error);
       // Keep current queue on error - will retry on next foreground
       set({
-        error: error instanceof Error ? error.message : 'Failed to fetch badges',
+        error: getErrorMessage(error, 'Failed to fetch badges'),
         isFetching: false,
       });
     }
@@ -88,7 +89,7 @@ export const useCelebrationStore = create<CelebrationState>((set, get) => ({
       console.error('Failed to celebrate badge:', error);
       // Keep badge in queue on error - will retry on dismiss/next foreground
       set({
-        error: error instanceof Error ? error.message : 'Failed to celebrate badge',
+        error: getErrorMessage(error, 'Failed to celebrate badge'),
       });
     }
   },

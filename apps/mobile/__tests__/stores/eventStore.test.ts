@@ -136,8 +136,49 @@ describe('eventStore', () => {
   });
 
   describe('register', () => {
-    it('optimistically updates UI before API response when room available', async () => {
-      const event = createMockEvent({ id: 'event-1', isRegistered: false, registeredCount: 5, maxPlayers: 10 });
+    it('shows nothing as registered on a paid game until the server answers, then shows the waitlist', async () => {
+      // Room on the roster, but a paid sign-up waits for payment to be verified
+      const event = createMockEvent({ id: 'event-1', isRegistered: false, registeredCount: 5, maxPlayers: 10, cost: 25, canManage: false });
+      useEventStore.setState({ events: [event], selectedEvent: event });
+
+      let resolveRegister: (value: RegistrationResultDto) => void;
+      mockRegister.mockReturnValue(new Promise((resolve) => { resolveRegister = resolve; }));
+
+      const registerPromise = useEventStore.getState().register('event-1');
+
+      // While waiting: still not registered, anywhere
+      expect(useEventStore.getState().events[0].isRegistered).toBe(false);
+      expect(useEventStore.getState().selectedEvent?.isRegistered).toBe(false);
+      expect(useEventStore.getState().events[0].registeredCount).toBe(5);
+
+      resolveRegister!(createMockRegistrationResult({ status: 'Waitlisted', waitlistPosition: 3, payEligible: true }));
+      await registerPromise;
+
+      for (const shown of [useEventStore.getState().events[0], useEventStore.getState().selectedEvent!]) {
+        expect(shown.isRegistered).toBe(false);
+        expect(shown.amIWaitlisted).toBe(true);
+        expect(shown.myWaitlistPosition).toBe(3);
+        expect(shown.registeredCount).toBe(5);
+      }
+    });
+
+    it('shows the waitlist on the open game even when that game is not in the list', async () => {
+      // Opened from a link or an organization page: only selectedEvent holds it
+      const event = createMockEvent({ id: 'event-1', isRegistered: false, registeredCount: 5, maxPlayers: 10, cost: 0 });
+      useEventStore.setState({ events: [], selectedEvent: event });
+      // The roster filled while the request was on its way
+      mockRegister.mockResolvedValue(createMockRegistrationResult({ status: 'Waitlisted', waitlistPosition: 1 }));
+
+      await useEventStore.getState().register('event-1');
+
+      const shown = useEventStore.getState().selectedEvent!;
+      expect(shown.isRegistered).toBe(false);
+      expect(shown.amIWaitlisted).toBe(true);
+      expect(useEventStore.getState().myRegistrations.map((e) => e.id)).toEqual(['event-1']);
+    });
+
+    it('optimistically updates UI before API response when room available on a free game', async () => {
+      const event = createMockEvent({ id: 'event-1', isRegistered: false, registeredCount: 5, maxPlayers: 10, cost: 0 });
       useEventStore.setState({ events: [event] });
 
       // Don't resolve the promise yet

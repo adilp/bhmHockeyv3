@@ -4,6 +4,7 @@ using BHMHockey.Api.Models.Entities;
 using BHMHockey.Api.Services;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Moq;
 using Xunit;
 
 namespace BHMHockey.Api.Tests.Services;
@@ -15,6 +16,8 @@ namespace BHMHockey.Api.Tests.Services;
 public class UserServiceTests : IDisposable
 {
     private readonly AppDbContext _context;
+    private readonly Mock<IAccountSessionService> _mockSessions = new();
+    private readonly Mock<IEventService> _mockEventService = new();
     private readonly UserService _sut;
 
     public UserServiceTests()
@@ -23,7 +26,7 @@ public class UserServiceTests : IDisposable
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
         _context = new AppDbContext(options);
-        _sut = new UserService(_context);
+        _sut = new UserService(_context, _mockSessions.Object, _mockEventService.Object);
     }
 
     public void Dispose()
@@ -627,6 +630,147 @@ public class UserServiceTests : IDisposable
 
         // Assert
         updatedUser!.UpdatedAt.Should().BeAfter(originalUpdatedAt);
+    }
+
+    [Fact]
+    public async Task UpdatePushTokenAsync_TokenHeldByAnotherAccount_MovesToTheCaller()
+    {
+        // Arrange: the first person signed in on this phone still holds its token
+        const string deviceToken = "ExponentPushToken[shared-device]";
+        var previous = await CreateTestUser(email: "previous@example.com");
+        var current = await CreateTestUser(email: "current@example.com");
+        await _sut.UpdatePushTokenAsync(previous.Id, deviceToken);
+
+        // Act: a second person signs in on the same phone
+        await _sut.UpdatePushTokenAsync(current.Id, deviceToken);
+
+        // Assert: exactly one account holds the device's token - the one using it
+        _context.ChangeTracker.Clear();
+        (await _context.Users.FindAsync(current.Id))!.PushToken.Should().Be(deviceToken);
+        (await _context.Users.FindAsync(previous.Id))!.PushToken.Should().BeNull();
+        (await _context.Users.CountAsync(u => u.PushToken == deviceToken)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task UpdatePushTokenAsync_TokenHeldBySeveralAccounts_ClearsAllOfThem()
+    {
+        // Arrange: rows left over from before tokens moved - several accounts, one device
+        const string deviceToken = "ExponentPushToken[shared-device]";
+        var first = await CreateTestUser(email: "first@example.com");
+        var second = await CreateTestUser(email: "second@example.com");
+        var deactivated = await CreateTestUser(email: "deactivated@example.com");
+        first.PushToken = deviceToken;
+        second.PushToken = deviceToken;
+        deactivated.PushToken = deviceToken;
+        deactivated.IsActive = false;
+        await _context.SaveChangesAsync();
+        var current = await CreateTestUser(email: "current@example.com");
+
+        // Act
+        await _sut.UpdatePushTokenAsync(current.Id, deviceToken);
+
+        // Assert
+        _context.ChangeTracker.Clear();
+        var holders = await _context.Users.Where(u => u.PushToken == deviceToken).Select(u => u.Id).ToListAsync();
+        holders.Should().Equal(current.Id);
+    }
+
+    [Fact]
+    public async Task UpdatePushTokenAsync_LeavesOtherDevicesTokensAlone()
+    {
+        // Arrange: someone on a different phone
+        var other = await CreateTestUser(email: "other@example.com");
+        await _sut.UpdatePushTokenAsync(other.Id, "ExponentPushToken[other-device]");
+        var otherUpdatedAt = (await _context.Users.FindAsync(other.Id))!.UpdatedAt;
+        var current = await CreateTestUser(email: "current@example.com");
+
+        // Act
+        await _sut.UpdatePushTokenAsync(current.Id, "ExponentPushToken[this-device]");
+
+        // Assert: the other account's row is not touched at all
+        _context.ChangeTracker.Clear();
+        var otherAfter = await _context.Users.FindAsync(other.Id);
+        otherAfter!.PushToken.Should().Be("ExponentPushToken[other-device]");
+        otherAfter.UpdatedAt.Should().Be(otherUpdatedAt);
+    }
+
+    [Fact]
+    public async Task UpdatePushTokenAsync_SameAccountSavingItsTokenAgain_KeepsIt()
+    {
+        // Arrange: every app version re-sends the token after each login
+        const string deviceToken = "ExponentPushToken[my-device]";
+        var user = await CreateTestUser();
+        await _sut.UpdatePushTokenAsync(user.Id, deviceToken);
+
+        // Act
+        await _sut.UpdatePushTokenAsync(user.Id, deviceToken);
+
+        // Assert
+        _context.ChangeTracker.Clear();
+        (await _context.Users.FindAsync(user.Id))!.PushToken.Should().Be(deviceToken);
+    }
+
+    [Fact]
+    public async Task UpdatePushTokenAsync_MovingAToken_LeavesThePreviousHoldersProfileIntact()
+    {
+        // Arrange
+        const string deviceToken = "ExponentPushToken[shared-device]";
+        var previous = await CreateTestUser(
+            email: "previous@example.com",
+            firstName: "Pat",
+            lastName: "Previous",
+            positions: new Dictionary<string, string> { { "skater", "Silver" } },
+            venmoHandle: "@pat",
+            phoneNumber: "205-555-0100");
+        await _sut.UpdatePushTokenAsync(previous.Id, deviceToken);
+        var current = await CreateTestUser(email: "current@example.com");
+
+        // Act
+        await _sut.UpdatePushTokenAsync(current.Id, deviceToken);
+
+        // Assert: only the token left the previous account
+        _context.ChangeTracker.Clear();
+        var after = await _context.Users.FindAsync(previous.Id);
+        after!.PushToken.Should().BeNull();
+        after.Email.Should().Be("previous@example.com");
+        after.FirstName.Should().Be("Pat");
+        after.LastName.Should().Be("Previous");
+        after.Positions.Should().BeEquivalentTo(new Dictionary<string, string> { { "skater", "Silver" } });
+        after.VenmoHandle.Should().Be("@pat");
+        after.PhoneNumber.Should().Be("205-555-0100");
+        after.PasswordHash.Should().Be("hashed_password");
+        after.IsActive.Should().BeTrue();
+    }
+
+    #endregion
+
+    #region DeleteAccount Tests
+
+    [Fact]
+    public async Task DeleteAccountAsync_DeactivatesAndSignsTheAccountOutEverywhere()
+    {
+        var user = await CreateTestUser();
+        user.PushToken = "ExponentPushToken[test]";
+        await _context.SaveChangesAsync();
+
+        await _sut.DeleteAccountAsync(user.Id);
+
+        var deleted = await _context.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id);
+        deleted.IsActive.Should().BeFalse();
+        // Old tokens stay dead even if the account is ever reactivated
+        deleted.TokenVersion.Should().Be(1);
+        // A deleted account's device must stop getting its notifications
+        deleted.PushToken.Should().BeNull();
+        _mockSessions.Verify(s => s.Evict(user.Id), Times.Once);
+    }
+
+    [Fact]
+    public async Task DeleteAccountAsync_WithNonExistentUser_ThrowsAndEvictsNothing()
+    {
+        var act = () => _sut.DeleteAccountAsync(Guid.NewGuid());
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*not found*");
+        _mockSessions.Verify(s => s.Evict(It.IsAny<Guid>()), Times.Never);
     }
 
     #endregion

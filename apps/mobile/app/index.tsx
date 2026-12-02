@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, AppState, StyleSheet, Text, TouchableOpacity,
 import { Redirect } from 'expo-router';
 import { useAuthStore } from '../stores/authStore';
 import { colors, radius, spacing, typography } from '../theme';
+import { routeAfterSignIn } from '../utils/passwordChangeGate';
 
 // How often to re-try on its own while the "can't reach the server" screen is up.
 const AUTO_RETRY_MS = 5000;
@@ -11,6 +12,7 @@ export default function IndexScreen() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const isLoading = useAuthStore((state) => state.isLoading);
   const isServerUnreachable = useAuthStore((state) => state.isServerUnreachable);
+  const user = useAuthStore((state) => state.user);
   const checkAuth = useAuthStore((state) => state.checkAuth);
   const forgetSession = useAuthStore((state) => state.forgetSession);
 
@@ -59,7 +61,8 @@ export default function IndexScreen() {
 
   // Redirect based on authentication status
   if (isAuthenticated) {
-    return <Redirect href="/(tabs)" />;
+    // A temporary password still has to be replaced, however often the app is restarted
+    return <Redirect href={routeAfterSignIn(user)} />;
   }
 
   // Logged in, but the server didn't answer. Do not send them to the login

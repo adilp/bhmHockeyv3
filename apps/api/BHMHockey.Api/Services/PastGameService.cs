@@ -79,7 +79,8 @@ public class PastGameService : IPastGameService
 
         var ids = request.Roster.Select(r => r.UserId).Distinct().ToList();
         var eligible = await _context.Users
-            .Where(u => ids.Contains(u.Id) && u.IsActive && !u.IsGhostPlayer)
+            // Deleted accounts count: the person played, and their history is kept
+            .Where(u => ids.Contains(u.Id) && !u.IsGhostPlayer)
             .Select(u => u.Id).ToListAsync();
         var skipped = ids.Where(id => !eligible.Contains(id)).ToList();
 

@@ -200,6 +200,7 @@ public class BadgeService : IBadgeService
         {
             throw new InvalidOperationException("Code, name and icon name are required");
         }
+        RequestLimits.ValidateBadgeType(code, name, description, iconName, request.Category, request.SortPriority);
 
         if (await _context.BadgeTypes.AnyAsync(bt => bt.Code == code))
         {
@@ -235,6 +236,7 @@ public class BadgeService : IBadgeService
         await RequireAdminAsync(organizationId, requesterId, "award badges");
 
         var code = (request.BadgeCode ?? string.Empty).Trim().ToUpperInvariant();
+        RequestLimits.ValidateBadgeAward(code, request.Occasion);
         var badgeType = await _context.BadgeTypes.FirstOrDefaultAsync(bt => bt.Code == code)
             ?? throw new InvalidOperationException($"No badge type with code '{code}'");
 
@@ -253,9 +255,10 @@ public class BadgeService : IBadgeService
         // players from across the city who hold an account but belong to no org
         // here - the earlier members-and-players rule left them permanently
         // unawardable. Ghosts are placeholders for guests with no account: they
-        // can hold a roster spot but not a badge, and neither can a deleted one.
+        // can hold a roster spot but not a badge. A deleted account can: it keeps
+        // its history, and the badge is waiting if the person comes back.
         var awardable = (await _context.Users
-            .Where(u => userIds.Contains(u.Id) && !u.IsGhostPlayer && u.IsActive)
+            .Where(u => userIds.Contains(u.Id) && !u.IsGhostPlayer)
             .Select(u => u.Id)
             .ToListAsync()).ToHashSet();
 
@@ -275,7 +278,7 @@ public class BadgeService : IBadgeService
             }
             else if (!awardable.Contains(userId))
             {
-                // No such account, a guest placeholder, or a deleted account
+                // No such account, or a guest placeholder
                 results.Add(new AwardBadgeOutcomeDto(userId, "unknown_user", null));
             }
             else

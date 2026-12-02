@@ -238,3 +238,50 @@ describe('formatting', () => {
     expect(Object.keys(resultsByEventId([[a], []]))).toEqual(['a']);
   });
 });
+
+/**
+ * A player who hid their stats and is a star of the game: the server sends the
+ * star line with the name, team, position and rank, and null for every number
+ * and for the estimates. The Three Stars card must still show the row (ordinal,
+ * name, side) with an empty stat line, and nothing may print a 0.
+ */
+describe('a star who hid their stats (null numbers)', () => {
+  const hiddenStar = () => ({
+    player: ref('Alice Able', ALICE), team: 'White', position: 'Skater',
+    goals: null, assists: null, points: null, star: 1, goalsAgainst: null, saves: null, estimates: null,
+  });
+  const withHiddenStar = () => {
+    const v = serverResult();
+    v.stars = [hiddenStar(), line('Sam Sample', 'Black', { star: 2 })];
+    v.whiteLines = []; // her box-score line is left out by the server
+    return v;
+  };
+
+  it('keeps the star in the list, in rank order, with unknown numbers', () => {
+    const r = sanitizeGameResult(withHiddenStar(), EVENT)!;
+    expect(r.stars.map((s) => s.star)).toEqual([1, 2]);
+    expect(r.stars[0].player.displayName).toBe('Alice Able');
+    expect(r.stars[0].team).toBe('White');
+    expect(r.stars[0].position).toBe('Skater');
+    expect(r.stars[0]).toMatchObject({ goals: null, assists: null, points: null, goalsAgainst: null, saves: null, estimates: null });
+  });
+
+  it('renders an empty stat line for it, never "0 G"', () => {
+    const r = sanitizeGameResult(withHiddenStar(), EVENT)!;
+    expect(statLine(r.stars[0])).toBe('');
+    expect(countText(r.stars[0].goals)).toBe('-');
+    expect(statLine(r.stars[1])).toBe('1 G');
+  });
+
+  it('still finds the viewer as having played, from the star line alone', () => {
+    const r = sanitizeGameResult(withHiddenStar(), EVENT)!;
+    expect(myLine(r, ALICE)?.team).toBe('White');
+    expect(youPlayedText(r, ALICE)).toBe('You played · Team White · Win');
+  });
+
+  it('her goals keep her name and running count (the recap keeps names)', () => {
+    const r = sanitizeGameResult(withHiddenStar(), EVENT)!;
+    expect(r.goals[1].scorer?.displayName).toBe('Alice Able');
+    expect(scorerGoalNumber(r.goals, r.goals[2])).toBe(2);
+  });
+});

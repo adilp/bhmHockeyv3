@@ -24,7 +24,7 @@ public class TournamentAdminService : ITournamentAdminService
         _auditService = auditService;
     }
 
-    public async Task<List<TournamentAdminDto>> GetAdminsAsync(Guid tournamentId)
+    public async Task<List<TournamentAdminDto>> GetAdminsAsync(Guid tournamentId, Guid? viewerUserId)
     {
         var admins = await _context.TournamentAdmins
             .Include(a => a.User)
@@ -33,18 +33,48 @@ public class TournamentAdminService : ITournamentAdminService
             .OrderBy(a => a.AddedAt)
             .ToListAsync();
 
-        return admins.Select(a => new TournamentAdminDto(
-            a.Id,
-            a.TournamentId,
-            a.UserId,
-            a.User.FirstName,
-            a.User.LastName,
-            a.User.Email,
-            a.Role,
-            a.AddedAt,
-            a.AddedByUserId,
-            a.AddedByUser != null ? $"{a.AddedByUser.FirstName} {a.AddedByUser.LastName}" : null
-        )).ToList();
+        var viewerIsTournamentAdmin = viewerUserId.HasValue
+            && await _authService.IsAdminAsync(tournamentId, viewerUserId.Value);
+
+        return admins.Select(a => MapToDto(a, viewerUserId, viewerIsTournamentAdmin)).ToList();
+    }
+
+    /// <summary>
+    /// The email field is always present but only filled in for the right viewer:
+    /// - the admin themselves: their own address;
+    /// - someone who administers the tournament: the masked form ("j***@example.com"
+    ///   style). An owner can make anyone an admin without that person doing anything,
+    ///   so a full address here would let the admin list be used to look addresses up;
+    /// - anyone else, signed in or not: an empty string.
+    /// </summary>
+    private static TournamentAdminDto MapToDto(TournamentAdmin admin, Guid? viewerUserId, bool viewerIsTournamentAdmin)
+    {
+        string email;
+        if (viewerUserId.HasValue && admin.UserId == viewerUserId.Value)
+        {
+            email = admin.User.Email;
+        }
+        else if (viewerIsTournamentAdmin)
+        {
+            email = EmailMasker.MaskEmail(admin.User.Email);
+        }
+        else
+        {
+            email = string.Empty;
+        }
+
+        return new TournamentAdminDto(
+            admin.Id,
+            admin.TournamentId,
+            admin.UserId,
+            admin.User.FirstName,
+            admin.User.LastName,
+            email,
+            admin.Role,
+            admin.AddedAt,
+            admin.AddedByUserId,
+            admin.AddedByUser != null ? $"{admin.AddedByUser.FirstName} {admin.AddedByUser.LastName}" : null
+        );
     }
 
     public async Task<TournamentAdminDto> AddAdminAsync(Guid tournamentId, Guid userIdToAdd, string role, Guid requesterId)
@@ -112,18 +142,8 @@ public class TournamentAdminService : ITournamentAdminService
         await _context.Entry(admin).Reference(a => a.User).LoadAsync();
         await _context.Entry(admin).Reference(a => a.AddedByUser).LoadAsync();
 
-        return new TournamentAdminDto(
-            admin.Id,
-            admin.TournamentId,
-            admin.UserId,
-            admin.User.FirstName,
-            admin.User.LastName,
-            admin.User.Email,
-            admin.Role,
-            admin.AddedAt,
-            admin.AddedByUserId,
-            admin.AddedByUser != null ? $"{admin.AddedByUser.FirstName} {admin.AddedByUser.LastName}" : null
-        );
+        // Only an owner reaches this point
+        return MapToDto(admin, requesterId, viewerIsTournamentAdmin: true);
     }
 
     public async Task<TournamentAdminDto?> UpdateRoleAsync(Guid tournamentId, Guid userId, string newRole, Guid requesterId)
@@ -184,18 +204,8 @@ public class TournamentAdminService : ITournamentAdminService
 
         await _context.SaveChangesAsync();
 
-        return new TournamentAdminDto(
-            admin.Id,
-            admin.TournamentId,
-            admin.UserId,
-            admin.User.FirstName,
-            admin.User.LastName,
-            admin.User.Email,
-            admin.Role,
-            admin.AddedAt,
-            admin.AddedByUserId,
-            admin.AddedByUser != null ? $"{admin.AddedByUser.FirstName} {admin.AddedByUser.LastName}" : null
-        );
+        // Only an owner reaches this point
+        return MapToDto(admin, requesterId, viewerIsTournamentAdmin: true);
     }
 
     public async Task<bool> RemoveAdminAsync(Guid tournamentId, Guid userIdToRemove, Guid requesterId)
@@ -301,17 +311,7 @@ public class TournamentAdminService : ITournamentAdminService
 
         await _context.SaveChangesAsync();
 
-        return new TournamentAdminDto(
-            newOwnerAdmin.Id,
-            newOwnerAdmin.TournamentId,
-            newOwnerAdmin.UserId,
-            newOwnerAdmin.User.FirstName,
-            newOwnerAdmin.User.LastName,
-            newOwnerAdmin.User.Email,
-            newOwnerAdmin.Role,
-            newOwnerAdmin.AddedAt,
-            newOwnerAdmin.AddedByUserId,
-            newOwnerAdmin.AddedByUser != null ? $"{newOwnerAdmin.AddedByUser.FirstName} {newOwnerAdmin.AddedByUser.LastName}" : null
-        );
+        // Only the (former) owner reaches this point
+        return MapToDto(newOwnerAdmin, requesterId, viewerIsTournamentAdmin: true);
     }
 }

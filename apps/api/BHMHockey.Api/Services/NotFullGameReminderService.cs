@@ -40,6 +40,18 @@ public class NotFullGameReminderService : INotFullGameReminderService
 
         foreach (var evt in events)
         {
+            // A standalone game has no organization, so it has no audience that asked to
+            // hear about it: it gets no broadcast. Mark it handled so it is not looked at
+            // again on every pass.
+            if (!evt.OrganizationId.HasValue)
+            {
+                _logger.LogInformation(
+                    "Not-full reminder skipped for event {EventId}: standalone games are not broadcast", evt.Id);
+                evt.NotFullReminderSentAt = now;
+                await _context.SaveChangesAsync();
+                continue;
+            }
+
             // Goalies don't count against MaxPlayers — match EventService logic
             var skaterCount = evt.Registrations
                 .Count(r => r.Status == "Registered" && r.RegisteredPosition != "Goalie");
@@ -58,36 +70,20 @@ public class NotFullGameReminderService : INotFullGameReminderService
                 .Select(r => r.UserId)
                 .ToHashSet();
 
-            // Get eligible recipients based on visibility
-            List<string> pushTokens;
-
-            if (evt.Visibility == "OrganizationMembers" && evt.OrganizationId.HasValue)
-            {
-                // Org event: only org subscribers with notifications enabled
-                pushTokens = await _context.OrganizationSubscriptions
-                    .Where(s => s.OrganizationId == evt.OrganizationId.Value)
-                    .Where(s => s.NotificationEnabled)
-                    .Where(s => !excludedUserIds.Contains(s.UserId))
-                    .Join(_context.Users.Where(u =>
-                        u.IsActive &&
-                        !u.IsGhostPlayer &&
-                        u.PushToken != null),
-                        s => s.UserId,
-                        u => u.Id,
-                        (s, u) => u.PushToken!)
-                    .ToListAsync();
-            }
-            else
-            {
-                // Public event: all eligible users
-                pushTokens = await _context.Users
-                    .Where(u => u.IsActive)
-                    .Where(u => !u.IsGhostPlayer)
-                    .Where(u => u.PushToken != null)
-                    .Where(u => !excludedUserIds.Contains(u.Id))
-                    .Select(u => u.PushToken!)
-                    .ToListAsync();
-            }
+            // Whatever the game's visibility, the reminder goes only to the organization's
+            // own subscribers who have its notifications switched on.
+            var pushTokens = await _context.OrganizationSubscriptions
+                .Where(s => s.OrganizationId == evt.OrganizationId.Value)
+                .Where(s => s.NotificationEnabled)
+                .Where(s => !excludedUserIds.Contains(s.UserId))
+                .Join(_context.Users.Where(u =>
+                    u.IsActive &&
+                    !u.IsGhostPlayer &&
+                    u.PushToken != null),
+                    s => s.UserId,
+                    u => u.Id,
+                    (s, u) => u.PushToken!)
+                .ToListAsync();
 
             if (!pushTokens.Any())
             {

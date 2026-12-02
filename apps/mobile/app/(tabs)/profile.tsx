@@ -28,6 +28,7 @@ import {
 import { colors, spacing, radius } from '../../theme';
 import { canHaveDLeagueTeam } from '../../utils/dLeagueTeam';
 import { MyStatsSettings } from '../../components/game-results/MyStatsSettings';
+import { getErrorMessage } from '../../utils/errors';
 
 const BADGE_SAVE_DEBOUNCE_MS = 500;
 
@@ -171,7 +172,7 @@ export default function ProfileScreen() {
         setBadges(previousBadges);
 
         // Show error message
-        const message = error?.response?.data?.message || 'Failed to save badge order';
+        const message = getErrorMessage(error, 'Failed to save badge order');
         setBadgeSaveError(message);
         Alert.alert('Error', message);
       }
@@ -221,7 +222,7 @@ export default function ProfileScreen() {
       Alert.alert('Success', 'Profile updated successfully!');
     } catch (error: any) {
       console.error('Failed to update profile:', error);
-      const message = error?.response?.data?.message || 'Failed to update profile. Please try again.';
+      const message = getErrorMessage(error, 'Failed to update profile. Please try again.');
       Alert.alert('Error', message);
     } finally {
       setSaving(false);
@@ -274,7 +275,7 @@ export default function ProfileScreen() {
                       Alert.alert('Account Deleted', 'Your account has been successfully deleted.');
                     } catch (error: any) {
                       console.error('Failed to delete account:', error);
-                      const message = error?.response?.data?.message || 'Failed to delete account. Please try again.';
+                      const message = getErrorMessage(error, 'Failed to delete account. Please try again.');
                       Alert.alert('Error', message);
                     } finally {
                       setSaving(false);

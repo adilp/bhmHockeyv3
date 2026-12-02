@@ -43,6 +43,8 @@ export default function CreateEventScreen() {
       ]);
       return true;
     }
+    // The store keeps the server's reason (a limit exceeded, no permission, ...)
+    Alert.alert('Error', useEventStore.getState().error || 'Failed to create event. Please try again.');
     return false;
   };
 

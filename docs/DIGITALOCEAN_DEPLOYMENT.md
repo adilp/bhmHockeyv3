@@ -92,9 +92,26 @@ This is more flexible if you later add a static frontend site (DO can route `/ap
 |-----|------|-------|-------|
 | `DATABASE_URL` | App Var | `${db.DATABASE_URL}` | Auto-populated from managed DB |
 | `Jwt__Secret` | Secret | `<your-32-char-secret>` | Generate with `openssl rand -base64 32` |
-| `Jwt__Issuer` | Variable | `https://${APP_DOMAIN}` | Uses your app's domain |
-| `Jwt__Audience` | Variable | `https://${APP_DOMAIN}` | Uses your app's domain |
+| `Jwt__Issuer` | Variable | `bhmhockey-api` | Production's value. **Never change it on a live app** (see below) |
+| `Jwt__Audience` | Variable | `bhmhockey-app` | Production's value. **Never change it on a live app** (see below) |
+| `Jwt__ExpiryMinutes` | Variable | `525600` | Login token lifetime: 1 year. Optional; `appsettings.json` defaults to the same |
 | `Expo__AccessToken` | Secret | `<your-expo-token>` | From expo.dev dashboard |
+
+> **The console is the source of truth for the running app.** `.do/app.yaml` is
+> only applied when someone runs `doctl apps update --spec`, so the two can
+> drift; keep the yaml matching what the console says.
+>
+> **`Jwt__Issuer`, `Jwt__Audience` and `Jwt__Secret` are baked into every login
+> token.** Changing any of them invalidates every token already issued: every
+> user is signed out at once. Installed apps cannot refresh a token, so each
+> person has to log in again.
+>
+> **`Jwt__ExpiryMinutes`** must be a whole number of minutes from 1 to 5256000;
+> anything else stops the API at startup with a message naming the setting.
+> There is no refresh flow, so a short value logs everyone out on a timer.
+> The API logs the lifetime in effect at startup
+> (`Login tokens issued from now on last 525600 minutes (365.0 days)`) - check
+> the deploy log after changing it. It only affects tokens issued afterwards.
 
 ### Option 2: Via doctl CLI
 
@@ -165,11 +182,38 @@ grep -r '\[Route\(' apps/api/BHMHockey.Api/Controllers/
 |----------|-------------|---------|
 | `DATABASE_URL` | PostgreSQL connection string | `postgresql://user:pass@host:25060/db?sslmode=require` |
 | `Jwt__Secret` | JWT signing key (min 32 chars) | `your-super-secret-jwt-key-at-least-32-characters` |
-| `Jwt__Issuer` | JWT issuer | `https://your-app.ondigitalocean.app` |
-| `Jwt__Audience` | JWT audience | `https://your-app.ondigitalocean.app` |
+| `Jwt__Issuer` | JWT issuer (changing it signs every user out) | `bhmhockey-api` |
+| `Jwt__Audience` | JWT audience (changing it signs every user out) | `bhmhockey-app` |
+| `Jwt__ExpiryMinutes` | Login token lifetime in minutes (optional, default 1 year) | `525600` |
 | `ASPNETCORE_ENVIRONMENT` | Runtime environment | `Production` |
 | `Expo__AccessToken` | Expo push notifications (optional) | `your-expo-access-token` |
 | `Cors__AllowedOrigins` | Allowed CORS origins | `https://your-app.ondigitalocean.app` |
+| `LoginSecurity__ClientAddressHeader` | Optional. Header App Platform puts the caller's address in; the default ships in `appsettings.json` | `do-connecting-ip` |
+| `LoginSecurity__ClientAddressProxyHops` | Optional. Which value of that header to read, counted from the end | `1` |
+
+#### Login limits and the client address
+
+Login attempts and the auth endpoints are limited per client address. Behind
+App Platform every connection comes from DigitalOcean's ingress, so the API
+reads the caller's address from the `do-connecting-ip` header
+([DigitalOcean: where to find the client IP](https://docs.digitalocean.com/support/where-can-i-find-the-client-ip-address-of-a-request-connecting-to-my-app/)).
+None of the `LoginSecurity__*` variables need to be set; the full list and the
+defaults are in `apps/api/CLAUDE.md`.
+
+After a deploy, check the runtime logs for one of these two lines (each is
+written once per process, on the first request to an auth endpoint):
+
+- `Client addresses are being read from header 'do-connecting-ip' (1 value(s) on the first request, 1 proxy hop(s) configured; connection peer ...)`
+  - working. If it reports more than one value, the proxy chain adds more than
+  one address: set `LoginSecurity__ClientAddressProxyHops` to the position of
+  the real client counted from the end.
+- `Client address could not be determined: ...` - the header is missing or
+  holds a private address. Per-address limits are being skipped (per-account
+  limits still apply, nobody is locked out). Fix the header name or hop count.
+
+`Login refused: too many failed attempts from <address>` lines should show
+varied public addresses. The same private address on every line means the
+header is wrong.
 
 ### 3. Update Mobile App Config
 
@@ -360,7 +404,7 @@ curl https://YOUR-APP.ondigitalocean.app/
 # Register a test user
 curl -X POST https://YOUR-APP.ondigitalocean.app/api/auth/register \
   -H "Content-Type: application/json" \
-  -d '{"email":"test@example.com","password":"Test123!","firstName":"Test","lastName":"User"}'
+  -d '{"email":"test@example.com","password":"<8+ characters, not a common password>","firstName":"Test","lastName":"User"}'
 ```
 
 ### 3. Update Mobile App

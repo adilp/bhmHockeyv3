@@ -86,8 +86,9 @@ public class NotificationPersistenceService : INotificationPersistenceService
         int limit = 20,
         bool unreadOnly = false)
     {
-        // Clamp limit to prevent abuse
-        limit = Math.Min(limit, 50);
+        // Clamp paging to prevent abuse: a negative offset or limit used to reach the
+        // database as sent and come back as a 500
+        (offset, limit) = RequestLimits.ClampPaging(offset, limit, RequestLimits.NotificationsPageMax);
 
         var query = _context.Notifications
             .Where(n => n.UserId == userId);

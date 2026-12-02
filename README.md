@@ -104,7 +104,7 @@ docker exec bhmhockey-postgres psql -U bhmhockey -c \
 psql -d bhmhockey -c "UPDATE \"Users\" SET \"Role\" = 'Admin' WHERE \"Email\" = 'you@example.com';"
 ```
 
-Then **log out and back in** — the role is baked into the JWT at login, so it only takes effect on a fresh login. Further admins can be promoted from the in-app admin panel.
+The API reads the role from the database on every request (cached for up to 30 seconds), so the change applies to your existing login within half a minute — no need to log out. The app itself only re-reads your profile when it starts, so **close and reopen it** to see the admin screens. Further admins can be promoted from the in-app admin panel, which takes effect immediately.
 
 ## Mobile App → API Connection
 

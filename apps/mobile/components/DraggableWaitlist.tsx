@@ -15,6 +15,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import type { EventRegistrationDto, PaymentStatus, WaitlistOrderItem } from '@bhmhockey/shared';
 import { colors, spacing, radius } from '../theme';
+import { showsWaitlistPaymentBadge } from '../utils/payment';
 
 const ROW_HEIGHT = 56; // Height of each waitlist row
 
@@ -73,6 +74,7 @@ function WaitlistRow({
   registration,
   position,
   showDragHandle,
+  showPaymentBadge,
   onPress,
   onLongPress,
   isDragging,
@@ -80,6 +82,8 @@ function WaitlistRow({
   registration: EventRegistrationDto;
   position: number;
   showDragHandle: boolean;
+  /** Organizers: always. Everyone else: only where the server sent a status (their own row). */
+  showPaymentBadge: boolean;
   onPress: () => void;
   onLongPress: () => void;
   isDragging: boolean;
@@ -111,7 +115,7 @@ function WaitlistRow({
           {registration.registeredPosition || 'Skater'}
         </Text>
       </View>
-      <PaymentBadge status={registration.paymentStatus} />
+      {showPaymentBadge && <PaymentBadge status={registration.paymentStatus} />}
     </TouchableOpacity>
   );
 }
@@ -384,6 +388,7 @@ export function DraggableWaitlist({
                     registration={registration}
                     position={displayPosition}
                     showDragHandle={canManage}
+                    showPaymentBadge={showsWaitlistPaymentBadge(canManage, registration.paymentStatus)}
                     onPress={() => onItemPress(registration)}
                     onLongPress={() => startDrag(registration, index)}
                     isDragging={isDragging}

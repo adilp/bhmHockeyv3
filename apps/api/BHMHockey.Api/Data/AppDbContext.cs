@@ -22,6 +22,8 @@ public class AppDbContext : DbContext
     public DbSet<OrganizationJoinRequest> OrganizationJoinRequests { get; set; }
     public DbSet<WaiverAcceptance> WaiverAcceptances { get; set; }
     public DbSet<PasswordResetToken> PasswordResetTokens { get; set; }
+    public DbSet<RevokedToken> RevokedTokens { get; set; }
+    public DbSet<DevicePushToken> DevicePushTokens { get; set; }
     public DbSet<Event> Events { get; set; }
     public DbSet<EventRegistration> EventRegistrations { get; set; }
     public DbSet<Notification> Notifications { get; set; }
@@ -55,6 +57,9 @@ public class AppDbContext : DbContext
             entity.Property(e => e.FirstName).IsRequired().HasMaxLength(100);
             entity.Property(e => e.LastName).IsRequired().HasMaxLength(100);
             entity.Property(e => e.Role).HasMaxLength(50).HasDefaultValue("Player");
+            entity.Property(e => e.TokenVersion).HasDefaultValue(0);
+            // A database default, so rows written by an older build still insert
+            entity.Property(e => e.MustChangePassword).HasDefaultValue(false);
 
             // Store Positions as JSONB for multi-position support
             if (isInMemory)
@@ -179,6 +184,40 @@ public class AppDbContext : DbContext
 
             // Rate limiting and "the latest outstanding code" both read a user's recent rows
             entity.HasIndex(e => new { e.UserId, e.CreatedAt });
+
+            entity.HasOne(e => e.User)
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // RevokedToken configuration - one row per logged-out token
+        modelBuilder.Entity<RevokedToken>(entity =>
+        {
+            entity.HasKey(e => e.Jti);
+            entity.Property(e => e.Jti).HasMaxLength(64);
+
+            // The per-request session check reads one user's revoked tokens
+            entity.HasIndex(e => e.UserId);
+
+            // The purge of rows whose token has expired anyway
+            entity.HasIndex(e => e.ExpiresAt);
+
+            entity.HasOne(e => e.User)
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<DevicePushToken>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Token).IsRequired().HasMaxLength(255);
+            entity.Property(e => e.SessionId).HasMaxLength(64);
+
+            // A token names one device, and a device has one signed-in account
+            entity.HasIndex(e => e.Token).IsUnique();
+            entity.HasIndex(e => e.UserId);
 
             entity.HasOne(e => e.User)
                 .WithMany()

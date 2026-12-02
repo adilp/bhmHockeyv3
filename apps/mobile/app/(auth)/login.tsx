@@ -17,6 +17,8 @@ import { authService } from '@bhmhockey/api-client';
 import { useAuthStore } from '../../stores/authStore';
 import { colors, spacing, radius } from '../../theme';
 import { EMAIL_PASSWORD_RESET_ENABLED } from '../../config/features';
+import { routeAfterSignIn } from '../../utils/passwordChangeGate';
+import { getErrorMessage } from '../../utils/errors';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -51,7 +53,7 @@ export default function LoginScreen() {
       Alert.alert('Request Sent', response.message);
     } catch (error: any) {
       console.error('Forgot password error:', error);
-      Alert.alert('Error', 'Failed to submit request. Please try again.');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to submit request. Please try again.'));
     } finally {
       setForgotPasswordLoading(false);
     }
@@ -66,7 +68,8 @@ export default function LoginScreen() {
     try {
       setLoading(true);
       await login({ email, password });
-      router.replace('/(tabs)');
+      // Straight to Change Password when signed in with a temporary password
+      router.replace(routeAfterSignIn(useAuthStore.getState().user));
     } catch (error: any) {
       console.error('Login error:', error);
       Alert.alert(

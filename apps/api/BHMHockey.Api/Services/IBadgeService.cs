@@ -56,7 +56,7 @@ public interface IBadgeService
     ///
     /// Any real account can be awarded: badge types are global, and city-wide
     /// games draw players who hold an account but belong to no organization
-    /// here. Guest placeholders and deleted accounts cannot hold a badge.
+    /// here. Guest placeholders cannot hold a badge; a deleted account can (it keeps its history).
     /// Partial by design: an unknown id is reported, not fatal.
     /// </summary>
     /// <exception cref="UnauthorizedAccessException">Requester is not an admin of the organization</exception>

@@ -1,8 +1,10 @@
 using BHMHockey.Api.Data;
 using BHMHockey.Api.Models.DTOs;
 using BHMHockey.Api.Models.Entities;
+using BHMHockey.Api.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
@@ -16,26 +18,56 @@ public class AuthService : IAuthService
     private readonly AppDbContext _context;
     private readonly IConfiguration _configuration;
     private readonly INotificationService _notificationService;
+    private readonly IAccountSessionService _sessions;
+    private readonly ILogger<AuthService> _logger;
+    private readonly ILoginThrottle _loginThrottle;
+    private readonly TimeProvider _clock;
 
-    public AuthService(AppDbContext context, IConfiguration configuration, INotificationService notificationService)
+    public AuthService(
+        AppDbContext context,
+        IConfiguration configuration,
+        INotificationService notificationService,
+        IAccountSessionService sessions,
+        ILogger<AuthService> logger,
+        ILoginThrottle loginThrottle,
+        TimeProvider clock)
     {
         _context = context;
         _configuration = configuration;
         _notificationService = notificationService;
+        _sessions = sessions;
+        _logger = logger;
+        _loginThrottle = loginThrottle;
+        _clock = clock;
     }
 
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request)
     {
-        // Check if user already exists (including deactivated accounts)
-        var existingUser = await _context.Users.FirstOrDefaultAsync(u => u.Email == request.Email);
-        if (existingUser != null)
+        // Sign-up rules: a usable email (trimmed), a name, an acceptable password
+        request = SignUpValidator.Validate(request);
+
+        // An email belongs to one account whatever its capitals: Jane@Example.com
+        // and jane@example.com are the same person.
+        var emailLower = request.Email.ToLower();
+        var sameEmail = await _context.Users
+            .Where(u => u.Email.ToLower().Trim() == emailLower)
+            .ToListAsync();
+        if (sameEmail.Any(u => u.IsActive || u.IsGhostPlayer))
         {
-            // Same error message whether active or deactivated to not leak account status
             throw new InvalidOperationException("User with this email already exists");
         }
 
         // Hash password
         var passwordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
+
+        // Signing up with the email of a deleted account brings that account
+        // back, with its game history, badges and organization memberships.
+        var deleted = sameEmail.FirstOrDefault(u => u.Email == request.Email)
+            ?? sameEmail.OrderBy(u => u.CreatedAt).FirstOrDefault();
+        if (deleted != null)
+        {
+            return await ReactivateAsync(deleted, request, passwordHash);
+        }
 
         // Create user
         var user = new User
@@ -46,7 +78,7 @@ public class AuthService : IAuthService
             LastName = request.LastName,
             PhoneNumber = request.PhoneNumber,
             Positions = request.Positions,
-            VenmoHandle = request.VenmoHandle,
+            VenmoHandle = VenmoHandleValidator.Normalize(request.VenmoHandle), // throws InvalidOperationException (400) unless a Venmo username; blank -> null
             Role = "Player"
         };
 
@@ -61,12 +93,74 @@ public class AuthService : IAuthService
         return new AuthResponse(token, refreshToken, userDto);
     }
 
+    /// <summary>
+    /// A deleted account signs up again with the same email: the account comes
+    /// back with the details just entered. What it had before deletion and was
+    /// removed then (phone, Venmo handle, admin roles) stays removed.
+    /// </summary>
+    private async Task<AuthResponse> ReactivateAsync(User user, RegisterRequest request, string passwordHash)
+    {
+        // Validated before anything changes: throws InvalidOperationException (400)
+        var venmoHandle = VenmoHandleValidator.Normalize(request.VenmoHandle);
+
+        user.PasswordHash = passwordHash;
+        user.FirstName = request.FirstName;
+        user.LastName = request.LastName;
+        user.PhoneNumber = request.PhoneNumber;
+        user.VenmoHandle = venmoHandle;
+        if (request.Positions != null)
+        {
+            user.Positions = request.Positions;
+        }
+        user.IsActive = true;
+        // Nothing issued to the account before it was deleted may work again
+        user.TokenVersion++;
+        user.UpdatedAt = DateTime.UtcNow;
+        TemporaryPassword.Clear(user);
+
+        await _context.SaveChangesAsync();
+        _sessions.Evict(user.Id);
+        _loginThrottle.ForgetLoginFailures(user.Email);
+
+        _logger.LogInformation("Deleted account {UserId} was reactivated by signing up again", user.Id);
+
+        return new AuthResponse(GenerateJwtToken(user), GenerateRefreshToken(), MapToUserDto(user));
+    }
+
+    /// <summary>
+    /// The account an email belongs to, ignoring capitals and the stray spaces
+    /// keyboards add. The address exactly as typed wins; otherwise an account
+    /// that can sign in is preferred over a deleted one or a guest.
+    /// </summary>
+    private async Task<User?> FindByEmailAsync(string? email)
+    {
+        var typed = email ?? string.Empty;
+        var normalized = typed.Trim().ToLower();
+        if (normalized.Length == 0)
+        {
+            return null;
+        }
+
+        // Trimmed on both sides: an account created before sign-up trimmed
+        // emails may have a space stored
+        var matches = await _context.Users
+            .Where(u => u.Email == typed || u.Email.ToLower().Trim() == normalized)
+            .ToListAsync();
+
+        return matches.FirstOrDefault(u => u.Email == typed)
+            ?? matches
+                .OrderByDescending(u => u.IsActive && !u.IsGhostPlayer)
+                .ThenBy(u => u.CreatedAt)
+                .FirstOrDefault();
+    }
+
     public async Task<AuthResponse> LoginAsync(LoginRequest request)
     {
-        var user = await _context.Users
-            .FirstOrDefaultAsync(u => u.Email == request.Email);
+        var user = await FindByEmailAsync(request.Email);
 
-        if (user == null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
+        // One answer, after the same amount of work, for an unknown email, a guest
+        // player, and a wrong password - see PasswordVerifier
+        if (!PasswordVerifier.Matches(request.Password, user))
         {
             throw new UnauthorizedAccessException("Invalid email or password");
         }
@@ -76,10 +170,16 @@ public class AuthService : IAuthService
             throw new UnauthorizedAccessException("This account has been deleted");
         }
 
+        // Only someone holding the temporary password gets this far
+        if (TemporaryPassword.IsExpired(user, _clock.GetUtcNow().UtcDateTime))
+        {
+            throw new UnauthorizedAccessException(TemporaryPassword.ExpiredMessage);
+        }
+
         var token = GenerateJwtToken(user);
         var refreshToken = GenerateRefreshToken();
 
-        var userDto = MapToUserDto(user);
+        var userDto = new AccountUserDto(MapToUserDto(user), user.MustChangePassword);
         return new AuthResponse(token, refreshToken, userDto);
     }
 
@@ -90,12 +190,58 @@ public class AuthService : IAuthService
         return Task.FromException<AuthResponse>(new NotImplementedException("Refresh token functionality will be implemented in next iteration"));
     }
 
-    public async Task<bool> LogoutAsync(Guid userId)
+    public async Task LogoutAsync(Guid userId, string? tokenId, DateTime? tokenExpiresAtUtc)
     {
-        // Simplified logout for Phase 1
-        // In production, invalidate refresh tokens
-        return await Task.FromResult(true);
+        var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == userId);
+        if (user == null)
+        {
+            _logger.LogWarning("Logout for user {UserId} who no longer exists", userId);
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+
+        // End this one token. The account's other devices hold tokens with
+        // other ids and stay signed in.
+        if (string.IsNullOrEmpty(tokenId) || tokenId.Length > MaxTokenIdLength)
+        {
+            // Every token this API has issued carries an id, so this is not
+            // expected; without one there is nothing to end individually.
+            _logger.LogWarning("Logout for user {UserId} with a token that has no usable id; it was not revoked", userId);
+        }
+        else if (!await _context.RevokedTokens.AnyAsync(r => r.Jti == tokenId))
+        {
+            _context.RevokedTokens.Add(new RevokedToken
+            {
+                Jti = tokenId,
+                UserId = userId,
+                // Kept until the token would have expired anyway, then purged
+                ExpiresAt = tokenExpiresAtUtc ?? now.AddMinutes(JwtSettings.MaxExpiryMinutes),
+                RevokedAt = now
+            });
+        }
+
+        // Stop this account's notifications reaching the device that just
+        // signed out. The device is the one that saved its push token with this
+        // same login token; the account's other devices keep theirs.
+        await DevicePushTokens.RemoveForSessionAsync(_context, user, tokenId, now);
+
+        try
+        {
+            await _context.SaveChangesAsync();
+        }
+        catch (DbUpdateException) when (tokenId != null && IsAlreadyRevoked(tokenId))
+        {
+            // Two logouts of the same token raced; the other one did the work
+        }
+
+        _sessions.Evict(userId);
     }
+
+    private const int MaxTokenIdLength = 64;
+
+    private bool IsAlreadyRevoked(string tokenId) =>
+        _context.RevokedTokens.AsNoTracking().Any(r => r.Jti == tokenId);
 
     public async Task<AdminPasswordResetResponse> AdminResetPasswordAsync(Guid userId)
     {
@@ -112,19 +258,28 @@ public class AuthService : IAuthService
         }
 
         // Generate a random temporary password
-        var temporaryPassword = GenerateTemporaryPassword();
+        var temporaryPassword = TemporaryPassword.Generate();
+        var temporaryLifetime = LoginSecurityOptions.TemporaryPasswordLifetime(_configuration);
 
-        // Hash and save
+        // Hash and save. Whoever was signed in with the old password is signed out.
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(temporaryPassword);
+        user.TokenVersion++;
         user.UpdatedAt = DateTime.UtcNow;
+        TemporaryPassword.MarkIssued(user, _clock.GetUtcNow().UtcDateTime, temporaryLifetime);
+        // Every device was just signed out, so none should keep being notified
+        await DevicePushTokens.RemoveAllAsync(_context, user, DateTime.UtcNow);
 
         await _context.SaveChangesAsync();
+        _sessions.Evict(user.Id);
+
+        // Failed attempts against the old password should not delay the new one
+        _loginThrottle.ForgetLoginFailures(user.Email);
 
         return new AdminPasswordResetResponse(
             user.Id,
             user.Email,
             temporaryPassword,
-            "Password reset successful. Please share this temporary password with the user securely."
+            TemporaryPassword.IssuedMessage(temporaryLifetime)
         );
     }
 
@@ -152,7 +307,7 @@ public class AuthService : IAuthService
         return users;
     }
 
-    public async Task ChangePasswordAsync(Guid userId, ChangePasswordRequest request)
+    public async Task<string> ChangePasswordAsync(Guid userId, ChangePasswordRequest request, string? currentTokenId = null)
     {
         var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == userId);
 
@@ -161,23 +316,40 @@ public class AuthService : IAuthService
             throw new InvalidOperationException("User not found");
         }
 
+        // Slow down guessing of the current password (a 429, never a 401)
+        var attempt = _loginThrottle.BeginCurrentPasswordCheck(userId);
+        if (!attempt.Allowed)
+        {
+            throw new TooManyAttemptsException(attempt.RetryAfter);
+        }
+
         // Verify current password
-        if (!BCrypt.Net.BCrypt.Verify(request.CurrentPassword, user.PasswordHash))
+        if (!PasswordVerifier.Matches(request.CurrentPassword, user))
         {
             throw new InvalidOperationException("Current password is incorrect");
         }
+        _loginThrottle.CurrentPasswordVerified(userId);
 
         // Validate new password
-        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 6)
-        {
-            throw new InvalidOperationException("New password must be at least 6 characters");
-        }
+        PasswordPolicy.EnsureAcceptable(request.NewPassword, PasswordContext.For(user, request.CurrentPassword));
 
-        // Hash and save new password
+        // Hash and save new password. Bumping the token version ends every
+        // token issued so far, on every device, including the one making this
+        // request - which is why a fresh token is handed back for it.
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+        user.TokenVersion++;
         user.UpdatedAt = DateTime.UtcNow;
+        TemporaryPassword.Clear(user);
+
+        // The other devices are signed out and stop being notified. This one
+        // stays, tied to the token it is about to receive.
+        var newToken = GenerateJwtToken(user, out var newTokenId);
+        await DevicePushTokens.RemoveAllAsync(_context, user, DateTime.UtcNow, keepSessionId: currentTokenId, newSessionId: newTokenId);
 
         await _context.SaveChangesAsync();
+        _sessions.Evict(user.Id);
+
+        return newToken;
     }
 
     public async Task<ForgotPasswordResponse> ForgotPasswordAsync(ForgotPasswordRequest request)
@@ -249,6 +421,10 @@ public class AuthService : IAuthService
 
         await _context.SaveChangesAsync();
 
+        // The role is read from the account on every request, so the user's
+        // existing tokens pick this up on their next request - no new login.
+        _sessions.Evict(user.Id);
+
         return new AdminUpdateRoleResponse(
             user.Id,
             user.Email,
@@ -268,20 +444,11 @@ public class AuthService : IAuthService
         return user ?? "Player";
     }
 
-    private static string GenerateTemporaryPassword()
-    {
-        // Generate a readable temporary password: 3 words + 2 digits
-        var words = new[] { "hockey", "skate", "puck", "stick", "goal", "ice", "rink", "team", "pass", "shot" };
-        var random = new Random();
-        var word1 = words[random.Next(words.Length)];
-        var word2 = words[random.Next(words.Length)];
-        var digits = random.Next(10, 99);
+    private string GenerateJwtToken(User user) => GenerateJwtToken(user, out _);
 
-        return $"{char.ToUpper(word1[0])}{word1[1..]}{char.ToUpper(word2[0])}{word2[1..]}{digits}";
-    }
-
-    private string GenerateJwtToken(User user)
+    private string GenerateJwtToken(User user, out string tokenId)
     {
+        tokenId = Guid.NewGuid().ToString();
         var jwtSecret = _configuration["Jwt:Secret"];
         if (string.IsNullOrWhiteSpace(jwtSecret))
         {
@@ -290,14 +457,19 @@ public class AuthService : IAuthService
         }
         var issuer = _configuration["Jwt:Issuer"];
         var audience = _configuration["Jwt:Audience"];
-        var expiryMinutes = int.Parse(_configuration["Jwt:ExpiryMinutes"] ?? "60");
+        var expiryMinutes = JwtSettings.GetExpiryMinutes(_configuration);
 
         var claims = new[]
         {
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new Claim(JwtRegisteredClaimNames.Email, user.Email),
+            // Informational only: requests are authorized against the account's
+            // current role, not this copy of it
             new Claim(ClaimTypes.Role, user.Role),
-            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+            // Identifies this one token, so logging out can end it alone
+            new Claim(JwtRegisteredClaimNames.Jti, tokenId),
+            // Must still match the account's TokenVersion when the token is used
+            new Claim(SessionClaims.TokenVersion, user.TokenVersion.ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer32)
         };
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret));

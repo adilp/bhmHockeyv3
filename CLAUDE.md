@@ -82,7 +82,16 @@ Only manually bump `version` (e.g., `1.0.4` → `1.0.5`) in TWO places when the 
 ### Environment Variables
 - The API does NOT use dotenv `.env` files — local config lives in `appsettings.Development.json`; production env vars are declared in `.do/app.yaml` and set in the DigitalOcean console
 - `apps/mobile/.env` - `EXPO_PUBLIC_API_URL` for local dev (gitignored, see `apps/mobile/.env.example`)
+- Login limits, the client-address header and temporary-password lifetime are the `LoginSecurity` section of `apps/api/BHMHockey.Api/appsettings.json` (override with `LoginSecurity__<Name>`); keys and defaults are listed in `apps/api/CLAUDE.md`
+- **The DigitalOcean console is what production actually runs with.** `.do/app.yaml` is not applied on deploy, so check the console (or the startup log) before trusting the yaml
+- `Jwt__ExpiryMinutes` - login token lifetime, 525600 (1 year) by default from `appsettings.json`; production does not override it. A value that is not a whole number of minutes from 1 to 5256000 stops the API at startup. The API logs the lifetime in effect at startup
+- `Jwt__Issuer` / `Jwt__Audience` - production uses `bhmhockey-api` / `bhmhockey-app` (console). Changing either, or `Jwt__Secret`, signs every user out at once
 - Never commit secrets
+
+### Sessions and 401s
+- The mobile app treats ANY 401 as "session dead": it deletes the saved login and shows the login screen. No installed version can refresh a token
+- So the API returns 401 only for a bad, expired or ended token - never for a wrong password on an authenticated endpoint, a permission failure, or its own errors (a failed account lookup is a 503)
+- Sessions are ended server-side: a password change or reset and account deletion sign the account out everywhere; logout ends just that device's token. Details: `apps/api/CLAUDE.md` → "Sessions"
 
 ### Type Consistency
 - Backend DTOs in C# must match TypeScript types in `@bhmhockey/shared`
@@ -174,7 +183,8 @@ curl -X POST "$API/organizations/$ORG_ID/badge-types" \
        "description":"Shown in the trophy case","iconName":"my_badge",
        "category":"special","sortPriority":10}'
 
-# Award it. Any active, non-ghost account is eligible, up to 200 per call.
+# Award it. Any non-ghost account is eligible (a deleted account too: it keeps
+# its history), up to 200 per call.
 # occasion is the line shown under the badge in the celebration and detail views.
 curl -X POST "$API/organizations/$ORG_ID/badges/award" \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -183,7 +193,7 @@ curl -X POST "$API/organizations/$ORG_ID/badges/award" \
 ```
 
 Awarding is idempotent and partial by design: the response reports each id as
-`awarded`, `already_held` or `unknown_user` (guests and deleted accounts read
+`awarded`, `already_held` or `unknown_user` (guests read
 as unknown) instead of failing the whole batch over one bad id. New awards land
 with `CelebratedAt = NULL`, which is what triggers the celebration modal.
 

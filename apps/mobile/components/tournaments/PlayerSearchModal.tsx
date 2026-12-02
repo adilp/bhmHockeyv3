@@ -204,7 +204,7 @@ export function PlayerSearchModal({
                 <View style={styles.searchContainer}>
                   <TextInput
                     style={styles.searchInput}
-                    placeholder="Search by name or email..."
+                    placeholder="Search by name or full email..."
                     placeholderTextColor={colors.text.muted}
                     value={searchQuery}
                     onChangeText={setSearchQuery}

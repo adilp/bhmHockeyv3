@@ -21,8 +21,10 @@ public class PasswordResetToken
     /// only a million values and an unsalted hash of one is trivially reversed.
     public string CodeHash { get; set; } = string.Empty;
 
-    /// Wrong code guesses. The code is small enough to brute-force, so it dies
+    /// Code guesses taken so far. The code is small enough to brute-force, so it dies
     /// after a handful; the link token is not guessable and has no such limit.
+    /// Every guess takes one atomically BEFORE its code is checked (see
+    /// PasswordResetService.TryClaimCodeAttemptAsync), so a correct guess counts one too.
     public int FailedAttempts { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

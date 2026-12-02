@@ -19,6 +19,7 @@ import { colors, spacing, radius } from '../../theme';
 import { shareOrganizationInvite } from '../../utils/share';
 import type { Organization, OrganizationMember } from '@bhmhockey/shared';
 import { OrgResultsSection } from '../../components/game-results/OrgResultsSection';
+import { getErrorMessage } from '../../utils/errors';
 
 export default function OrganizationDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -55,7 +56,7 @@ export default function OrganizationDetailScreen() {
         loadMembers();
       }
     } catch (error) {
-      Alert.alert('Error', 'Failed to load organization');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to load organization'));
       router.back();
     } finally {
       setIsLoading(false);
@@ -154,7 +155,7 @@ export default function OrganizationDetailScreen() {
         subscriberCount: organization.subscriberCount + 1,
       });
     } catch (error) {
-      Alert.alert('Error', 'Failed to update subscription');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to update subscription'));
     } finally {
       setIsProcessing(false);
     }
@@ -177,7 +178,7 @@ export default function OrganizationDetailScreen() {
       ));
       Alert.alert('Success', `${member.firstName} is now an admin`);
     } catch (error) {
-      Alert.alert('Error', 'Failed to promote member to admin');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to promote member to admin'));
     } finally {
       setIsProcessing(false);
       setSelectedMember(null);
@@ -196,7 +197,7 @@ export default function OrganizationDetailScreen() {
       ));
       Alert.alert('Success', `${member.firstName} is no longer an admin`);
     } catch (error: any) {
-      const message = error?.response?.data?.message || 'Failed to remove admin';
+      const message = getErrorMessage(error, 'Failed to remove admin');
       Alert.alert('Error', message);
     } finally {
       setIsProcessing(false);
@@ -230,7 +231,7 @@ export default function OrganizationDetailScreen() {
               }
               Alert.alert('Success', `${member.firstName} has been removed`);
             } catch (error) {
-              Alert.alert('Error', 'Failed to remove member');
+              Alert.alert('Error', getErrorMessage(error, 'Failed to remove member'));
             } finally {
               setIsProcessing(false);
               setSelectedMember(null);

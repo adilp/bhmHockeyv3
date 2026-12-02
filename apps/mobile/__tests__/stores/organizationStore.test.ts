@@ -543,13 +543,21 @@ describe('organizationStore', () => {
       expect(useOrganizationStore.getState().error).toBeNull();
     });
 
-    it('sets error on non-404 failure', async () => {
+    it('sets error on non-404 failure, without showing the server fault itself', async () => {
       mockGetWaiver.mockRejectedValue({ message: 'Server error', statusCode: 500 });
 
       const result = await useOrganizationStore.getState().fetchWaiver('org-1');
 
       expect(result).toBeNull();
-      expect(useOrganizationStore.getState().error).toBe('Server error');
+      expect(useOrganizationStore.getState().error).toBe('Failed to load waiver');
+    });
+
+    it("shows the server's own message when it refuses the request", async () => {
+      mockGetWaiver.mockRejectedValue({ message: 'You are not a member of this organization', statusCode: 403 });
+
+      await useOrganizationStore.getState().fetchWaiver('org-1');
+
+      expect(useOrganizationStore.getState().error).toBe('You are not a member of this organization');
     });
   });
 

@@ -156,7 +156,16 @@ public class OrganizationsController : ControllerBase
     public async Task<IActionResult> Delete(Guid id)
     {
         var userId = GetCurrentUserId();
-        var deleted = await _organizationService.DeleteAsync(id, userId);
+        bool deleted;
+        try
+        {
+            deleted = await _organizationService.DeleteAsync(id, userId);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Refused while the organization still has upcoming games
+            return BadRequest(new { message = ex.Message });
+        }
 
         if (!deleted)
         {
@@ -241,7 +250,16 @@ public class OrganizationsController : ControllerBase
     public async Task<IActionResult> RemoveMember(Guid id, Guid memberUserId)
     {
         var userId = GetCurrentUserId();
-        var success = await _organizationService.RemoveMemberAsync(id, memberUserId, userId);
+        bool success;
+        try
+        {
+            success = await _organizationService.RemoveMemberAsync(id, memberUserId, userId);
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogWarning("Remove member rejected for organization {OrganizationId}, member {MemberUserId}: {Message}", id, memberUserId, ex.Message);
+            return BadRequest(new { message = ex.Message });
+        }
 
         if (!success)
         {

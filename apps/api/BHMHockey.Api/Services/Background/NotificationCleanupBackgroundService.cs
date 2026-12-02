@@ -47,6 +47,16 @@ public class NotificationCleanupBackgroundService : BackgroundService
 
             try
             {
+                await PurgeExpiredRevokedTokensAsync(stoppingToken);
+            }
+            catch (Exception ex)
+            {
+                // Leftover rows are harmless (their tokens are expired anyway)
+                _logger.LogError(ex, "Error purging expired revoked tokens");
+            }
+
+            try
+            {
                 await Task.Delay(CheckInterval, stoppingToken);
             }
             catch (TaskCanceledException)
@@ -57,6 +67,18 @@ public class NotificationCleanupBackgroundService : BackgroundService
         }
 
         _logger.LogInformation("Notification cleanup service stopped");
+    }
+
+    /// <summary>
+    /// A logged-out token is remembered only until it would have expired
+    /// anyway. This is the cheap place to drop those rows: once a day, off the
+    /// request path.
+    /// </summary>
+    private async Task PurgeExpiredRevokedTokensAsync(CancellationToken stoppingToken)
+    {
+        using var scope = _serviceProvider.CreateScope();
+        var sessions = scope.ServiceProvider.GetRequiredService<IAccountSessionService>();
+        await sessions.PurgeExpiredRevokedTokensAsync(stoppingToken);
     }
 
     private async Task CleanupOldNotificationsAsync()

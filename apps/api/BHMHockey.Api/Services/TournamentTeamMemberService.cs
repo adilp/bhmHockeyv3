@@ -15,17 +15,20 @@ public class TournamentTeamMemberService : ITournamentTeamMemberService
     private readonly ITournamentService _tournamentService;
     private readonly ITournamentTeamService _teamService;
     private readonly INotificationService _notificationService;
+    private readonly ITournamentAuthorizationService _authService;
 
     public TournamentTeamMemberService(
         AppDbContext context,
         ITournamentService tournamentService,
         ITournamentTeamService teamService,
-        INotificationService notificationService)
+        INotificationService notificationService,
+        ITournamentAuthorizationService authService)
     {
         _context = context;
         _tournamentService = tournamentService;
         _teamService = teamService;
         _notificationService = notificationService;
+        _authService = authService;
     }
 
     public async Task<TournamentTeamMemberDto> AddPlayerAsync(
@@ -133,8 +136,10 @@ public class TournamentTeamMemberService : ITournamentTeamMemberService
             }
         }
 
-        // 9. Return mapped DTO
-        return MapToDto(member);
+        // 9. Return mapped DTO (the invited player has not accepted yet, so even a
+        // tournament admin gets the masked form of their address here)
+        var callerIsTournamentAdmin = await _authService.IsAdminAsync(tournamentId, adminUserId);
+        return MapToDto(member, adminUserId, callerIsTournamentAdmin);
     }
 
     public async Task<bool> RemovePlayerAsync(
@@ -256,15 +261,16 @@ public class TournamentTeamMemberService : ITournamentTeamMemberService
             member.RespondedAt = DateTime.UtcNow;
         }
 
-        // 5. Save and return DTO
+        // 5. Save and return DTO (the caller's own row)
         await _context.SaveChangesAsync();
 
-        return MapToDto(member);
+        return MapToDto(member, userId, viewerIsTournamentAdmin: false);
     }
 
     public async Task<List<TournamentTeamMemberDto>> GetTeamMembersAsync(
         Guid tournamentId,
-        Guid teamId)
+        Guid teamId,
+        Guid? viewerUserId)
     {
         // 1. Query members where TeamId matches and LeftAt = null
         var members = await _context.TournamentTeamMembers
@@ -273,8 +279,19 @@ public class TournamentTeamMemberService : ITournamentTeamMemberService
             .OrderBy(m => m.JoinedAt)
             .ToListAsync();
 
-        // 2. Map to DTOs and return
-        return members.Select(MapToDto).ToList();
+        // 2. Who is asking decides whether addresses are filled in. The admin check runs
+        // against the tournament the team really belongs to, never just the id in the URL.
+        var viewerIsTournamentAdmin = false;
+        if (viewerUserId.HasValue)
+        {
+            var team = await _context.TournamentTeams.FindAsync(teamId);
+            viewerIsTournamentAdmin = team != null
+                && team.TournamentId == tournamentId
+                && await _authService.IsAdminAsync(team.TournamentId, viewerUserId.Value);
+        }
+
+        // 3. Map to DTOs and return
+        return members.Select(m => MapToDto(m, viewerUserId, viewerIsTournamentAdmin)).ToList();
     }
 
     public async Task<TransferCaptainResponse> TransferCaptainAsync(
@@ -423,28 +440,37 @@ public class TournamentTeamMemberService : ITournamentTeamMemberService
             .Select(m => m.UserId)
             .ToListAsync();
 
-        // 3. Search users by email or name (case-insensitive, partial match).
-        // Deleted accounts can't log in, so they must not be addable to a team.
-        var queryLower = query.ToLower();
+        // 3. Search users by name (case-insensitive, partial match) or by a complete
+        // email address (case-insensitive, exact). Part of an address never matches, and
+        // the address comes back masked - enough for the picker to tell two people with
+        // the same name apart, not enough to collect addresses.
+        // Deleted accounts can't log in, so they must not be addable to a team; guest
+        // (ghost) players are placeholders, not accounts.
+        var queryLower = query.Trim().ToLower();
         var users = await _context.Users
             .Where(u =>
                 u.IsActive &&
-                (u.Email.ToLower().Contains(queryLower) ||
+                !u.IsGhostPlayer &&
+                (u.Email.ToLower() == queryLower ||
                  u.FirstName.ToLower().Contains(queryLower) ||
                  u.LastName.ToLower().Contains(queryLower)) &&
                 !existingMemberUserIds.Contains(u.Id))
-            .OrderBy(u => u.Email)
+            .OrderBy(u => u.LastName)
+            .ThenBy(u => u.FirstName)
+            .ThenBy(u => u.Id)
             .Take(20)
+            .Select(u => new { u.Id, u.FirstName, u.LastName, u.Email })
+            .ToListAsync();
+
+        return users
             .Select(u => new UserSearchResultDto
             {
                 Id = u.Id,
                 FirstName = u.FirstName,
                 LastName = u.LastName,
-                Email = u.Email
+                Email = EmailMasker.MaskEmail(u.Email)
             })
-            .ToListAsync();
-
-        return users;
+            .ToList();
     }
 
     #region Helper Methods
@@ -452,9 +478,33 @@ public class TournamentTeamMemberService : ITournamentTeamMemberService
     /// <summary>
     /// Maps a TournamentTeamMember entity to TournamentTeamMemberDto.
     /// Includes user information from the User navigation property.
+    /// The email field is always present but only filled in for the right viewer:
+    /// - the member themselves: their own address;
+    /// - someone who administers the tournament: the address of a member who has
+    ///   accepted their place, and the masked form for one who has only been invited
+    ///   (an invitation needs nothing from the invited person, so it must not be a way
+    ///   to look an address up);
+    /// - anyone else: an empty string.
     /// </summary>
-    private TournamentTeamMemberDto MapToDto(TournamentTeamMember member)
+    private static TournamentTeamMemberDto MapToDto(
+        TournamentTeamMember member,
+        Guid? viewerUserId,
+        bool viewerIsTournamentAdmin)
     {
+        string email;
+        if (viewerUserId.HasValue && member.UserId == viewerUserId.Value)
+        {
+            email = member.User.Email;
+        }
+        else if (viewerIsTournamentAdmin)
+        {
+            email = member.Status == "Accepted" ? member.User.Email : EmailMasker.MaskEmail(member.User.Email);
+        }
+        else
+        {
+            email = string.Empty;
+        }
+
         return new TournamentTeamMemberDto
         {
             Id = member.Id,
@@ -462,7 +512,7 @@ public class TournamentTeamMemberService : ITournamentTeamMemberService
             UserId = member.UserId,
             UserFirstName = member.User.FirstName,
             UserLastName = member.User.LastName,
-            UserEmail = member.User.Email,
+            UserEmail = email,
             Role = member.Role,
             Status = member.Status,
             Position = member.Position,

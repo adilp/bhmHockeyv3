@@ -20,6 +20,7 @@ import type {
   WaitlistOrderItem,
 } from '@bhmhockey/shared';
 import { useEventStore } from '../../stores/eventStore';
+import { getErrorMessage } from '../../utils/errors';
 import { EmptyState } from '../EmptyState';
 import { SectionHeader } from '../SectionHeader';
 import { DraggableRoster } from '../DraggableRoster';
@@ -33,12 +34,7 @@ import { RosterShareCard } from '../roster/RosterShareCard';
 import { captureRosterCard, shareRosterImage, copyRosterToClipboard } from '../../utils/rosterShare';
 
 /** Extract message from ApiError objects or Error instances */
-function getApiErrorMessage(error: unknown, fallback: string): string {
-  if (error && typeof error === 'object' && 'message' in error && typeof (error as any).message === 'string') {
-    return (error as any).message || fallback;
-  }
-  return fallback;
-}
+const getApiErrorMessage = getErrorMessage;
 
 interface EventRosterTabProps {
   eventId: string;
@@ -356,7 +352,7 @@ export function EventRosterTab({ eventId, event, canManage, onPublishEvent, hasE
                 await reloadRegistrations(); // Revert on failure
               }
             } catch (error: any) {
-              Alert.alert('Error', error?.message || 'Failed to move player to roster');
+              Alert.alert('Error', getErrorMessage(error, 'Failed to move player to roster'));
               await reloadRegistrations(); // Revert on error
             }
           },
@@ -412,7 +408,7 @@ export function EventRosterTab({ eventId, event, canManage, onPublishEvent, hasE
                 await reloadRegistrations(); // Revert on failure
               }
             } catch (error: any) {
-              const message = error?.message || 'Failed to move player to waitlist';
+              const message = getErrorMessage(error, 'Failed to move player to waitlist');
               Alert.alert('Error', message);
               await reloadRegistrations(); // Revert on error
             }

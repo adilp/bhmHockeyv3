@@ -115,8 +115,11 @@ public class EventReminderService : IEventReminderService
                 continue;
             }
 
-            // Only send if organizer has push token
-            if (string.IsNullOrEmpty(evt.Creator.PushToken))
+            // Everyone who runs the game with a device to reach, not only its creator
+            var managers = (await EventManagers.GetAsync(_context, evt))
+                .Where(m => !string.IsNullOrEmpty(m.PushToken))
+                .ToList();
+            if (managers.Count == 0)
             {
                 _logger.LogWarning(
                     "Cannot send organizer payment reminder for event {EventId} - no push token",
@@ -129,15 +132,18 @@ public class EventReminderService : IEventReminderService
             var eventName = evt.Name ?? $"Hockey Game";
             var playerText = unpaidCount == 1 ? "1 player has" : $"{unpaidCount} players have";
 
-            await _notificationService.SendPushNotificationAsync(
-                evt.Creator.PushToken,
-                "Unpaid Players Reminder",
-                $"{playerText} not paid for {eventName}. Game starts in less than 5 hours!",
-                new { eventId = evt.Id.ToString(), type = "organizer_payment_reminder" },
-                userId: evt.CreatorId,
-                type: "organizer_payment_reminder",
-                organizationId: evt.OrganizationId,
-                eventId: evt.Id);
+            foreach (var manager in managers)
+            {
+                await _notificationService.SendPushNotificationAsync(
+                    manager.PushToken!,
+                    "Unpaid Players Reminder",
+                    $"{playerText} not paid for {eventName}. Game starts in less than 5 hours!",
+                    new { eventId = evt.Id.ToString(), type = "organizer_payment_reminder" },
+                    userId: manager.Id,
+                    type: "organizer_payment_reminder",
+                    organizationId: evt.OrganizationId,
+                    eventId: evt.Id);
+            }
 
             evt.OrganizerPaymentReminderSentAt = now;
             await _context.SaveChangesAsync();

@@ -27,6 +27,8 @@ npx expo start                 # Or directly in apps/mobile
 
 ```
 /                    → Auth check, redirects to (tabs) or (auth)
+                       (or to /settings/change-password while the account
+                       is on an admin-issued temporary password)
 /(auth)/login        → Login screen
 /(auth)/register     → Register screen
 /(tabs)/home         → Home tab (upcoming events)
@@ -59,14 +61,25 @@ catch (error) {
   error instanceof Error ? error.message : 'fallback'  // Always hits fallback!
 }
 
-// GOOD - use getErrorMessage() helper (defined in eventStore.ts)
+// GOOD - use getErrorMessage() from utils/errors.ts
 catch (error) {
-  getErrorMessage(error, 'Failed to do something')  // Extracts ApiError.message
+  getErrorMessage(error, 'Failed to do something')  // The server's message, or the fallback
 }
 ```
-- Stores: use `getErrorMessage(error, 'fallback')` in catch blocks
-- Components: after a failed store call, read `useEventStore.getState().error` for the real message
-- Direct API calls in components: use `getApiErrorMessage(error, 'fallback')` (defined in EventRosterTab)
+- `getErrorMessage(error, 'fallback')` (`utils/errors.ts`, re-exported from `eventStore.ts`) is the one way to turn a failed request into text. It shows the server's message when the server refused the request (4xx) and the fallback for a server fault (5xx), no connection or a timeout - those carry internals or the HTTP library's own wording, which must not reach the screen
+- Stores and screens: use it in every catch block. Never show a fixed sentence when the server gave a reason
+- Components: after a failed store call that returns `false`/`null`, read `useEventStore.getState().error` (or the matching store) for the real message
+- Never read `error.response.data.message` - it does not exist on an `ApiError`, so the user only ever sees the fallback. The server's message is what tells someone why a password was rejected or how long to wait after too many attempts (HTTP 429)
+
+### Passwords
+- `utils/passwordReset.ts` holds `MIN_PASSWORD_LENGTH` (8, matching the API) and `PASSWORD_HINT`; use them instead of typing the number into a screen. The API has more rules (common passwords, passwords built from the user's name) and its message must be shown as-is
+- `User.mustChangePassword` (login response and `GET /users/me`) means the account is on an admin-issued temporary password. `utils/passwordChangeGate.ts` decides the routing; the guard in `app/_layout.tsx` keeps the user on Change Password until the flag clears
+
+### Sessions and 401
+- Any 401 makes the API client delete the saved login and send the user to the login screen (`onAuthError` in `app/_layout.tsx`). The exception is a 401 for a request that was sent with a token that has since been replaced - that one is ignored (`packages/api-client/src/client.ts`)
+- Changing the password signs the account out on every other device. The server returns a fresh token, `authService.changePassword` saves it, and this device stays signed in. Go through `useAuthStore().changePassword`
+- Logging out calls `POST /auth/logout`, which ends that token on the server and stops notifications to this device only (the server finds the device by the login token; other devices keep theirs)
+- When the session ends for any reason, `stores/clearOnSignOut.ts` resets every data store (subscribed once in `app/_layout.tsx`). A new store that holds user data must be added to its list
 
 ### Theme Usage
 ```typescript
@@ -244,6 +257,9 @@ NEVER duplicate payment status → variant/text mapping inline. Always use `getP
 
 **Roster Payment Indicators (Organizer Only):**
 In the roster view (`DraggableRoster`), organizers see payment status badges instead of achievement badges for unpaid players. Paid players show their normal achievement badges. Controlled by `canManage` prop.
+
+**Other Players' Payment Status Is Organizer-Only Data:**
+The roster endpoint sends other players' `paymentStatus` (and email, phone, Venmo handle, waiver flag) only to someone who can manage the event; everyone else gets them blank except on their own row. A missing status must not be drawn as "Unpaid" - in the waitlist, gate the badge with `showsWaitlistPaymentBadge(canManage, status)` from `utils/payment.ts`. To pay the organizer, use `event.creatorVenmoHandle`, never a roster row.
 
 **Other Common Badges:**
 | Use Case | Variant | Text |

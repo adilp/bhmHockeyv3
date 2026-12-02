@@ -47,7 +47,8 @@ public class TournamentTeamMemberServiceTests : IDisposable
             _context,
             _mockTournamentService.Object,
             _mockTournamentTeamService.Object,
-            _mockNotificationService.Object);
+            _mockNotificationService.Object,
+            new TournamentAuthorizationService(_context));
     }
 
     public void Dispose()
@@ -508,7 +509,7 @@ public class TournamentTeamMemberServiceTests : IDisposable
         await CreateTestTeamMember(team.Id, player3.Id, "Declined");
 
         // Act
-        var result = await _sut.GetTeamMembersAsync(tournament.Id, team.Id);
+        var result = await _sut.GetTeamMembersAsync(tournament.Id, team.Id, admin.Id);
 
         // Assert
         result.Should().NotBeNull();
@@ -544,7 +545,7 @@ public class TournamentTeamMemberServiceTests : IDisposable
         await CreateTestTeamMember(team.Id, player2.Id, "Accepted", leftAt: DateTime.UtcNow.AddDays(-1));
 
         // Act
-        var result = await _sut.GetTeamMembersAsync(tournament.Id, team.Id);
+        var result = await _sut.GetTeamMembersAsync(tournament.Id, team.Id, admin.Id);
 
         // Assert
         result.Should().NotBeNull();
@@ -658,7 +659,7 @@ public class TournamentTeamMemberServiceTests : IDisposable
         var team = await CreateTestTeam(tournament.Id, "Team 1");
 
         // Act
-        var result = await _sut.GetTeamMembersAsync(tournament.Id, team.Id);
+        var result = await _sut.GetTeamMembersAsync(tournament.Id, team.Id, admin.Id);
 
         // Assert
         result.Should().NotBeNull();
@@ -689,6 +690,211 @@ public class TournamentTeamMemberServiceTests : IDisposable
         var results = await _sut.SearchUsersAsync(tournament.Id, team.Id, "Guimond", admin.Id);
 
         results.Should().ContainSingle().Which.Id.Should().Be(current.Id);
+    }
+
+    private async Task<User> CreateNamedUser(string email, string firstName, string lastName, bool isGhost = false)
+    {
+        var user = await CreateTestUser(email);
+        user.FirstName = firstName;
+        user.LastName = lastName;
+        user.IsGhostPlayer = isGhost;
+        await _context.SaveChangesAsync();
+        return user;
+    }
+
+    private async Task<(User admin, Tournament tournament, TournamentTeam team)> SearchableTeam()
+    {
+        var admin = await CreateNamedUser("organizer@league.test", "Olive", "Organizer");
+        var tournament = await CreateTestTournament(admin.Id);
+        var team = await CreateTestTeam(tournament.Id);
+        _mockTournamentTeamService.Setup(ts => ts.CanUserManageTeamAsync(tournament.Id, team.Id, admin.Id))
+            .ReturnsAsync(true);
+        return (admin, tournament, team);
+    }
+
+    [Fact]
+    public async Task SearchUsersAsync_PartOfAnAddress_MatchesNobody()
+    {
+        // The search used to match any fragment of an address, which let a short query
+        // list everyone at a mail provider. Fragments of an address no longer match.
+        var (admin, tournament, team) = await SearchableTeam();
+        await CreateNamedUser("quentin.zed@mailhost.test", "Quentin", "Zed");
+        await CreateNamedUser("rita.yarrow@mailhost.test", "Rita", "Yarrow");
+
+        (await _sut.SearchUsersAsync(tournament.Id, team.Id, "mailhost", admin.Id)).Should().BeEmpty();
+        (await _sut.SearchUsersAsync(tournament.Id, team.Id, "@mailhost.test", admin.Id)).Should().BeEmpty();
+        (await _sut.SearchUsersAsync(tournament.Id, team.Id, "quentin.zed@", admin.Id)).Should().BeEmpty();
+        (await _sut.SearchUsersAsync(tournament.Id, team.Id, ".test", admin.Id)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SearchUsersAsync_ACompleteAddress_FindsThatOnePerson_WhateverTheCase()
+    {
+        var (admin, tournament, team) = await SearchableTeam();
+        var quentin = await CreateNamedUser("Quentin.Zed@MailHost.test", "Quentin", "Zed");
+        await CreateNamedUser("rita.yarrow@mailhost.test", "Rita", "Yarrow");
+
+        var results = await _sut.SearchUsersAsync(tournament.Id, team.Id, "  quentin.zed@mailhost.TEST ", admin.Id);
+
+        var hit = results.Should().ContainSingle().Subject;
+        hit.Id.Should().Be(quentin.Id);
+        hit.FirstName.Should().Be("Quentin");
+        // Even an exact hit comes back masked
+        hit.Email.Should().Be("Q•••@MailHost.test");
+    }
+
+    [Fact]
+    public async Task SearchUsersAsync_ByName_StillMatchesPartOfAName_AndMasksEveryAddress()
+    {
+        // Two people with the same name can still be told apart by the masked address
+        var (admin, tournament, team) = await SearchableTeam();
+        var first = await CreateNamedUser("jsmith@alpha.test", "John", "Smith");
+        var second = await CreateNamedUser("smithy@beta.test", "John", "Smith");
+        await CreateNamedUser("someone@else.test", "Wanda", "Other");
+
+        var results = await _sut.SearchUsersAsync(tournament.Id, team.Id, "smi", admin.Id);
+
+        results.Should().HaveCount(2);
+        results.Single(r => r.Id == first.Id).Email.Should().Be("j•••@alpha.test");
+        results.Single(r => r.Id == second.Id).Email.Should().Be("s•••@beta.test");
+        results.Should().OnlyContain(r => r.Email.Contains("•••"));
+        results.Should().NotContain(r => r.Email == "jsmith@alpha.test" || r.Email == "smithy@beta.test");
+        // First name still matches too
+        (await _sut.SearchUsersAsync(tournament.Id, team.Id, "wand", admin.Id)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task SearchUsersAsync_ExcludesGuestPlayers()
+    {
+        // Guests are placeholders an organizer typed in, not accounts that can be invited
+        var (admin, tournament, team) = await SearchableTeam();
+        var real = await CreateNamedUser("real@league.test", "Gus", "Guestly");
+        await CreateNamedUser("ghost_1@placeholder.bhmhockey", "Gus", "Guestly", isGhost: true);
+
+        var results = await _sut.SearchUsersAsync(tournament.Id, team.Id, "Guestly", admin.Id);
+
+        results.Should().ContainSingle().Which.Id.Should().Be(real.Id);
+        (await _sut.SearchUsersAsync(tournament.Id, team.Id, "ghost_1@placeholder.bhmhockey", admin.Id))
+            .Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SearchUsersAsync_StillRefusesSomeoneWhoCannotManageTheTeam()
+    {
+        var (_, tournament, team) = await SearchableTeam();
+        var outsider = await CreateNamedUser("outsider@league.test", "Out", "Sider");
+
+        await _sut.Invoking(s => s.SearchUsersAsync(tournament.Id, team.Id, "Smith", outsider.Id))
+            .Should().ThrowAsync<UnauthorizedAccessException>();
+    }
+
+    #endregion
+
+    #region Who sees a member's email
+
+    [Fact]
+    public async Task GetTeamMembersAsync_TournamentAdmin_SeesAcceptedMembersInFull_AndInvitedOnesMasked()
+    {
+        var admin = await CreateTestUser("admin@example.com");
+        var accepted = await CreateTestUser("accepted@example.com");
+        var pending = await CreateTestUser("pending@example.com");
+        var declined = await CreateTestUser("declined@example.com");
+        var tournament = await CreateTestTournament(admin.Id);
+        var team = await CreateTestTeam(tournament.Id);
+        await CreateTestTeamMember(team.Id, accepted.Id, "Accepted", "Skater");
+        await CreateTestTeamMember(team.Id, pending.Id, "Pending");
+        await CreateTestTeamMember(team.Id, declined.Id, "Declined");
+
+        var result = await _sut.GetTeamMembersAsync(tournament.Id, team.Id, admin.Id);
+
+        // Someone who took their place on the team: the admin sees the address
+        result.Single(m => m.UserId == accepted.Id).UserEmail.Should().Be("accepted@example.com");
+        // Someone merely invited did nothing to be listed, so only the masked form
+        result.Single(m => m.UserId == pending.Id).UserEmail.Should().Be("p•••@example.com");
+        result.Single(m => m.UserId == declined.Id).UserEmail.Should().Be("d•••@example.com");
+    }
+
+    [Fact]
+    public async Task GetTeamMembersAsync_NotATournamentAdmin_GetsBlankAddresses_ExceptTheirOwn()
+    {
+        var admin = await CreateTestUser("admin@example.com");
+        var teammate = await CreateTestUser("teammate@example.com");
+        var viewer = await CreateTestUser("viewer@example.com");
+        var outsider = await CreateTestUser("outsider@example.com");
+        var tournament = await CreateTestTournament(admin.Id);
+        var team = await CreateTestTeam(tournament.Id);
+        await CreateTestTeamMember(team.Id, teammate.Id, "Accepted", "Skater");
+        await CreateTestTeamMember(team.Id, viewer.Id, "Accepted", "Goalie");
+
+        // A member of the team: their own address, nobody else's
+        var asMember = await _sut.GetTeamMembersAsync(tournament.Id, team.Id, viewer.Id);
+        asMember.Should().HaveCount(2);
+        asMember.Single(m => m.UserId == viewer.Id).UserEmail.Should().Be("viewer@example.com");
+        asMember.Single(m => m.UserId == teammate.Id).UserEmail.Should().BeEmpty();
+        // The rest of the row is untouched - the screens that count and list members still work
+        asMember.Single(m => m.UserId == teammate.Id).UserFirstName.Should().Be("Test");
+        asMember.Single(m => m.UserId == teammate.Id).Status.Should().Be("Accepted");
+
+        // Signed in but not on the team, and nobody at all
+        (await _sut.GetTeamMembersAsync(tournament.Id, team.Id, outsider.Id))
+            .Should().HaveCount(2).And.OnlyContain(m => m.UserEmail == string.Empty);
+        (await _sut.GetTeamMembersAsync(tournament.Id, team.Id, null))
+            .Should().HaveCount(2).And.OnlyContain(m => m.UserEmail == string.Empty);
+    }
+
+    [Fact]
+    public async Task GetTeamMembersAsync_AdminOfADifferentTournament_GetsBlankAddresses()
+    {
+        // Being an admin of some tournament says nothing about this team: the check runs
+        // against the tournament the team belongs to, not the id put in the URL
+        var realAdmin = await CreateTestUser("admin@example.com");
+        var otherAdmin = await CreateTestUser("other-admin@example.com");
+        var player = await CreateTestUser("player@example.com");
+        var tournament = await CreateTestTournament(realAdmin.Id);
+        var otherTournament = await CreateTestTournament(otherAdmin.Id);
+        var team = await CreateTestTeam(tournament.Id);
+        await CreateTestTeamMember(team.Id, player.Id, "Accepted", "Skater");
+
+        (await _sut.GetTeamMembersAsync(tournament.Id, team.Id, otherAdmin.Id))
+            .Should().OnlyContain(m => m.UserEmail == string.Empty);
+        (await _sut.GetTeamMembersAsync(otherTournament.Id, team.Id, otherAdmin.Id))
+            .Should().OnlyContain(m => m.UserEmail == string.Empty);
+    }
+
+    [Fact]
+    public async Task AddPlayerAsync_ReturnsTheInvitedPlayersAddressMasked_ToAnAdmin_AndBlankToACaptain()
+    {
+        // Inviting someone must not be a way to read their address
+        var admin = await CreateTestUser("admin@example.com");
+        var captain = await CreateTestUser("captain@example.com");
+        var invitedByAdmin = await CreateTestUser("first@example.com");
+        var invitedByCaptain = await CreateTestUser("second@example.com");
+        var tournament = await CreateTestTournament(admin.Id);
+        var team = await CreateTestTeam(tournament.Id);
+        _mockTournamentTeamService.Setup(ts => ts.CanUserManageTeamAsync(tournament.Id, team.Id, It.IsAny<Guid>()))
+            .ReturnsAsync(true);
+
+        var byAdmin = await _sut.AddPlayerAsync(tournament.Id, team.Id, invitedByAdmin.Id, admin.Id);
+        var byCaptain = await _sut.AddPlayerAsync(tournament.Id, team.Id, invitedByCaptain.Id, captain.Id);
+
+        byAdmin.Status.Should().Be("Pending");
+        byAdmin.UserEmail.Should().Be("f•••@example.com");
+        byCaptain.UserEmail.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RespondAsync_ReturnsTheRespondingPlayersOwnAddress()
+    {
+        var admin = await CreateTestUser("admin@example.com");
+        var player = await CreateTestUser("player@example.com");
+        var tournament = await CreateTestTournament(admin.Id);
+        var team = await CreateTestTeam(tournament.Id);
+        await CreateTestTeamMember(team.Id, player.Id, "Pending");
+
+        var result = await _sut.RespondAsync(tournament.Id, team.Id, player.Id, true, "Skater", null);
+
+        result.Status.Should().Be("Accepted");
+        result.UserEmail.Should().Be("player@example.com");
     }
 
     #endregion

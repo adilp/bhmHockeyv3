@@ -18,6 +18,7 @@ open http://localhost:5001/swagger    # API docs
 ## Project Layout
 
 - `Controllers/` - HTTP endpoints (Auth, Users, Organizations, Events, Notifications)
+- `Security/` - Login throttling, client address, password rules, temporary passwords
 - `Services/` - Business logic, one interface + implementation per domain
 - `Services/Background/` - Background jobs (waitlist, notification cleanup)
 - `Models/Entities/` - Database models (User, Organization, Event, etc.)
@@ -39,19 +40,53 @@ dotnet run --project BHMHockey.Api             # Run API directly
 - Always use `OrganizationAdminService.IsUserAdminAsync()` for admin checks
 - Never check `Organization.CreatorId` directly - use the admin service
 - Event management: creator owns standalone events, org admins own org events
+- Creating an event under an organization requires being an admin of that (active) organization - otherwise 403. `Visibility` must be one of the three valid values on create, and on update when it changes - otherwise 400
+
+### Who Sees Contact Details
+- `GET /events/{id}/registrations` returns the same keys to everyone, but only a caller who can manage the event (`CanUserManageEventAsync`) gets other people's email, phone, Venmo handle, role, payment fields and waiver flag. For anyone else those are blank (`""` / `null` / `false`) on every row but their own. Never drop the keys - installed apps and the AMP Vision script read this response
+- Tournament emails: the admins list and team member lists fill `userEmail` per viewer (own row in full; tournament admins get a masked form, or the full address of a team member who accepted; everyone else `""`). Team player search matches names by substring and email only as a complete address, and returns emails masked (`EmailMasker.MaskEmail`)
+- "Spots Available" reminders (`NotFullGameReminderService`) go only to subscribers of the game's organization with notifications on. A game with no organization sends none
 
 ### Role-Based Access Control
-- Roles are read from the JWT claim (`ClaimTypes.Role`) set at login time
+- Controllers read the role from the principal: `User.FindFirst(ClaimTypes.Role)` / `GetCurrentUserRole()`
+- That claim is NOT the one in the token. On every request the JWT `OnTokenValidated` handler replaces it with the account's current `Role` from the database, so a role change applies to existing tokens on the next request - nobody has to log in again
+- Never authorize from the role inside a token, and keep reading roles through the principal so this keeps working
 - Valid roles: `"Player"`, `"Organizer"`, `"Admin"`
-- Only Organizer/Admin can create events and organizations
+- Only Organizer/Admin can create events and organizations (an event under an organization also needs org-admin rights - see Authorization)
 - Only Admin can access admin panel endpoints (`/auth/admin/*`)
-- If a role is changed, the user must re-login for it to take effect
+
+### Sessions (login tokens can be ended)
+Installed apps cannot be force-updated, cannot refresh a token, and answer ANY 401 by deleting their saved login. That shapes everything here:
+
+- **Every authenticated request is checked against the account** (`SessionTokenValidation.OnTokenValidated` → `IAccountSessionService`): the user must exist and be active, the token's `token_version` claim must equal `User.TokenVersion`, and the token's `jti` must not be in `RevokedTokens`. Otherwise 401.
+- **A token with no `token_version` claim counts as version 0.** That is what keeps tokens issued before this existed working. Do not "tidy" it into a rejection.
+- **Sign an account out everywhere** by incrementing `User.TokenVersion` (password change, password reset, admin reset, account deletion). **Sign out one device** by adding its `jti` to `RevokedTokens` (`POST /api/auth/logout`, which also stops notifications to that device - see "Devices and push tokens").
+- **Cache:** account state is cached per user for 30 seconds (`AccountSessionCache.Lifetime`; single instance, `IMemoryCache`). Anything that changes `IsActive`, `Role`, `TokenVersion` or a user's revoked tokens MUST call `IAccountSessionService.Evict(userId)` after `SaveChangesAsync`, or the change waits out the cache. A change made straight in the database takes up to 30 seconds.
+- **Never answer 401 for the server's own trouble.** If the account lookup fails the request ends as 503 (`UseSessionCheckFailureAs503`), never 401. A rejection is also never issued from a cached copy alone - it is re-read from the database first.
+- **Never return 401 from a controller for anything but a bad or missing token.** A wrong current password, a permission failure, a business rule: use 400 / 403 / 404. A 401 logs the user out on their phone.
+- `POST /auth/change-password` returns a fresh `token` next to `message` so the device that made the change stays signed in; its declared return type stays `ActionResult` because the installed-client contract test pins it.
 
 ### UserDto Updates
 When adding fields to `User` entity, update ALL `UserDto` creation sites:
 - `AuthService.MapToUserDto()`
 - `EventService.MapToDto()` (multiple locations)
 - `NotificationPersistenceService`
+
+### Devices and push tokens (`Services/DevicePushTokens.cs`)
+- An account can be signed in on several devices. Each has a row in `DevicePushTokens` (token unique, plus `SessionId` = the `jti` of the login token the device used when it saved its push token). Logging out presents the same login token, which is how the server removes only that device - no app change needed, so installed apps get it too.
+- `User.PushToken` is kept: it always holds one of the account's device tokens, or null when it has none. Callers keep asking "does this user have a token?" and passing it on; `NotificationService.SendBatchPushNotificationsAsync` adds every other device of the account that owns each token, and sends in requests of at most 100 (Expo's limit).
+- Change devices only through `DevicePushTokens` (`SaveAsync`, `RemoveForSessionAsync`, `RemoveAllAsync`), never by writing `User.PushToken` directly, or the two drift apart. Anything that ends every login (password change/reset, account deletion) calls `RemoveAllAsync`.
+
+### Deleted accounts (`UserService.DeleteAccountAsync`, `AuthService.RegisterAsync`)
+- Deleting is a deactivation (`IsActive = false`). Kept: name, email, organization memberships, registrations for games already played, stats, badges. Removed: phone, Venmo handle, devices, admin roles, auto-roster entries, sign-ups for games not yet played; `Role` goes back to `Player`. An organization's only admin is refused until someone else is an admin.
+- **Memberships are kept and filtered**: member lists, member counts, admin lists and organization announcements skip users with `IsActive == false`. A new list or count over `OrganizationSubscriptions` / `OrganizationAdmins` must do the same.
+- **History still links to them**: results, past-game import and badge awards treat a deleted account like any other (only guests and unknown ids are skipped). Leaderboards and stat pages do not show them.
+- Signing up with a deleted account's email reactivates that account (same id, new password, details from the form). Emails are matched without regard to capitals or surrounding spaces at sign-up, login and reset.
+
+### Roster changes take turns (`Services/EventRosterLock.cs`)
+- Anything that counts a game's roster and then writes to it (sign-up, cancel, organizer removal, payment verification, move to roster, add player) first takes `EventRosterLock.AcquireAsync(_context, eventId)`: a transaction holding a row lock on the game. Load the game and count AFTER acquiring it, commit before sending notifications. New paths that fill or free a spot must do the same.
+- Automatic promotion (`WaitlistService.PromoteFromWaitlistAsync`) only promotes players whose payment is Verified, in the organizer's waitlist order, into the position that opened (`freedPosition`). Raising `MaxPlayers` promotes nobody, by design.
+- Notices meant for "the organizer" go to everyone who runs the game: `EventManagers.GetAsync` (every active admin of the organization, or the creator of a standalone game).
 
 ### Database
 - Migrations auto-apply on startup (Program.cs)
@@ -76,13 +111,61 @@ When adding fields to `User` entity, update ALL `UserDto` creation sites:
 | Event Status | `"Draft"`, `"Published"`, `"Full"`, `"Completed"`, `"Cancelled"` |
 | Payment Status | `null`, `"Pending"`, `"MarkedPaid"`, `"Verified"` |
 | Position Keys | `"goalie"`, `"skater"` |
+| Venmo Handle | A Venmo username: 5-30 letters, digits, `-` or `_`. Stored bare (no `@`) |
+
+### Request sizes and ranges (`Services/RequestLimits.cs`)
+- Every limit on what a request may store lives in `RequestLimits` and is called explicitly from the service - not through `[ApiController]` model validation, whose automatic 400 is not the `{ "message" }` shape the apps read.
+- A refusal is an `InvalidOperationException` whose message names the field (400 `{ "message" }`).
+- **On an edit, check a field only when the value sent differs from the stored one.** The apps' edit forms send every field back, so a record that predates a rule must stay editable. Follow this when adding a rule.
+- Null means "not sent" and is never refused. Paging values (`GET /notifications`) are clamped, never refused.
+- Bounds are deliberately far outside what the app's forms produce (names 100, event name 200, free text 5,000, waiver 50,000, 1-500 players, 1-1440 minutes, cost 0-10,000, dates from 2000 to ten years ahead). Do not tighten them toward the forms' own limits - old app versions cannot be updated.
+
+### Venmo handles (`Services/VenmoHandleValidator.cs`)
+- Normalized on sign-up and on a profile save that changes the handle: spaces, a leading `@` and a pasted `venmo.com/...` link reduce to the bare username; anything else is refused. A handle sent back unchanged is stored as is.
+
+### Player sign-up (`EventService.RegisterAsync`)
+- A player can only register for a game `GetByIdAsync` would show them; an invisible game answers `"Event not found"`, exactly like a missing one. Cancelled games and deactivated accounts are refused. Organizer paths (add player, auto-roster, move to roster, guests) are exempt.
+
+### Player search for the add-player screen (`EventService.SearchUsersForEventAsync`)
+- Names match by substring; an email matches only as a complete address. Emails are returned masked (`EmailMasker`, e.g. `j•••@gmail.com`) - never return a full address from a search.
 
 ## Error Handling
 
 - Services throw `InvalidOperationException` for business rule violations
 - Services throw `UnauthorizedAccessException` for auth failures
 - Controllers catch and map to `BadRequest`/`Unauthorized`
+- Services throw `TooManyAttemptsException` when an attempt is refused for now; a global filter answers 429 (see Login and Password Security)
 - Return `null` from services to hide resource existence (404 vs 403)
+
+### Login and Password Security (`Security/`)
+
+Everything here lives in `Security/`; controllers and services only call into it.
+
+- **Status codes are a contract with installed apps.** Every app version treats ANY 401 as a dead session and deletes the saved login. "Slow down" is always **429** with `Retry-After` and `{ message }` (`TooManyAttempts`); a rejected password or sign-up field is **400** with `{ message }`. Apart from a bad or ended token (see Sessions), the only 401s are login's own "Invalid email or password" / expired temporary password.
+- **Throttling** (`LoginThrottle`, in memory, per process): `[ThrottleLogin]` on the login action counts each attempt before the password is checked and forgets the count on success. 5 failures for one email from one address -> 1 minute wait, doubling to a 15 minute cap; 20 failures for one email across all addresses -> 1 minute wait per further attempt. Unknown emails are counted the same way. Wrong "current password" on change-password is counted per account; services signal it with `TooManyAttemptsException` (NOT an `InvalidOperationException`, so controller catch blocks do not turn it into a 400/401 - never add a catch-all around it).
+- **Per-address limit**: `[EnableRateLimiting(LoginSecurityExtensions.AuthEndpointsPolicy)]` on register, login, forgot-password and the password-reset controller (60 requests/minute). Nothing else is rate limited.
+- **Client address** (`IClientAddressResolver`): read from the `do-connecting-ip` header that DigitalOcean App Platform sets, counting from the end of the header's values. Never use `X-Forwarded-For` or `Connection.RemoteIpAddress` for limits - behind the proxy they are the proxy. `null` means "skip the per-address limit", never "one shared bucket".
+- **Password rules** (`PasswordPolicy`): applied to NEW passwords only (sign-up, change, reset) - 8+ characters, at most 72 bytes, not common, not built from the user's name/email/app name. Never apply it at login: existing shorter passwords must keep working.
+- **Sign-up** goes through `SignUpValidator` (trims the email, checks its format, requires names).
+- **Checking a password**: always `PasswordVerifier.Matches(password, user)`. It does the same bcrypt work for an unknown email, a ghost player or an empty hash, so login does not reveal which emails have accounts.
+- **Temporary passwords** (`TemporaryPassword`): admin reset issues `xxxx-xxxx-xxxx` from a cryptographic generator, sets `User.MustChangePassword` and `User.TemporaryPasswordExpiresAt` (72 h). Login refuses it after expiry. Any path that sets a user-chosen password must call `TemporaryPassword.Clear(user)`.
+- **`mustChangePassword`** is sent only on the login response's user and `GET /users/me`, via `AccountUserDto` (derives from `UserDto`). Do not add it to `UserDto` itself - that would publish it in rosters and change every response that embeds a user.
+- Tests: construct services with `TestSecurity.NewThrottle()` (a loose `Mock<ILoginThrottle>` refuses every attempt) and a `FakeClock`; test passwords must satisfy the policy (`TestSecurity.GoodPassword`).
+
+Settings (`LoginSecurity` section of `appsettings.json`; override with `LoginSecurity__<Name>`; zero disables that limit):
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `ClientAddressHeader` | `do-connecting-ip` | Header the proxy puts the caller's address in. Empty = use the connection's address |
+| `ClientAddressProxyHops` | `1` | Which value to read, counted from the end of the header |
+| `MaxFailedLoginsPerAddress` | `5` | Failures for one email from one address before a wait |
+| `MaxFailedLoginsPerAccount` | `20` | Failures for one email across all addresses before a wait |
+| `LockoutSeconds` / `MaxLockoutSeconds` | `60` / `900` | First wait, and the cap it doubles up to |
+| `FailureMemoryMinutes` | `60` | Idle time after which a failure count is forgotten |
+| `MaxTrackedEntries` | `20000` | Memory bound for failure counts |
+| `MaxWrongCurrentPasswords` | `5` | Wrong current passwords on change-password before a wait |
+| `AuthRequestsPerAddress` / `AuthRequestWindowSeconds` | `60` / `60` | Per-address limit on the auth endpoints |
+| `TemporaryPasswordHours` | `72` | Lifetime of an admin-issued temporary password |
 
 ### Logging
 - Inject `ILogger<T>` into controllers and services via constructor
@@ -109,6 +192,12 @@ Required in `appsettings.Development.json`:
 
 Production uses `DATABASE_URL` env var (auto-converted from postgres:// format).
 
+### JWT settings
+- `Jwt:ExpiryMinutes` (env `Jwt__ExpiryMinutes`) is the login token lifetime. `appsettings.json` ships 525600 (1 year) and production does not override it. There is no refresh flow, so a short value logs everyone out on a timer.
+- It is parsed by `JwtSettings.GetExpiryMinutes`: a value that is not a whole number of minutes from 1 to 5256000 stops the app at startup. The lifetime in effect is logged once at startup.
+- Production's `Jwt__Issuer` / `Jwt__Audience` are `bhmhockey-api` / `bhmhockey-app`, set in the DigitalOcean console (they differ from the `appsettings.json` defaults). Changing the issuer, audience or secret invalidates every issued token.
+- The console, not `.do/app.yaml`, is what production runs with; keep the yaml matching it.
+
 ## Naming Conventions
 
 - Classes/Methods: PascalCase (`UserService`, `GetByIdAsync`)
@@ -121,7 +210,8 @@ Production uses `DATABASE_URL` env var (auto-converted from postgres:// format).
 - PostgreSQL runs on port **5433** (not 5432); `yarn dev`/`yarn db` starts it via `docker-compose.yml`
 - First startup is slow due to auto-migrations
 - Tests use InMemory DB with different JSON handling than PostgreSQL
-- JWT tokens expire in 60 minutes (configurable via `Jwt:ExpiryMinutes`)
+- JWT tokens last 1 year (`Jwt:ExpiryMinutes`, 525600) - see "JWT settings" and "Sessions" above
+- The pipeline tests (`BHMHockey.Api.Tests/Pipeline/`) host the real app with `WebApplicationFactory<Program>`; anything that lives in middleware or the auth handler is tested there, not in service tests
 - Push notifications require valid `ExponentPushToken[]` format
 - Cannot remove last admin from organization
 

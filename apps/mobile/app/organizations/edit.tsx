@@ -5,6 +5,7 @@ import { organizationService } from '@bhmhockey/api-client';
 import type { Organization } from '@bhmhockey/shared';
 import { OrgForm, OrgFormData } from '../../components';
 import { colors } from '../../theme';
+import { getErrorMessage } from '../../utils/errors';
 
 export default function EditOrganizationScreen() {
   const router = useRouter();
@@ -26,7 +27,7 @@ export default function EditOrganizationScreen() {
       const org = await organizationService.getById(id);
       setOrganization(org);
     } catch (error) {
-      Alert.alert('Error', 'Failed to load organization');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to load organization'));
       router.back();
     } finally {
       setIsLoading(false);
@@ -50,7 +51,7 @@ export default function EditOrganizationScreen() {
       ]);
       return true;
     } catch (error) {
-      Alert.alert('Error', 'Failed to update organization. Please try again.');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to update organization. Please try again.'));
       return false;
     } finally {
       setIsSaving(false);

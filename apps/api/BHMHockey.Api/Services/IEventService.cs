@@ -11,9 +11,15 @@ public interface IEventService
     Task<EventDto?> GetByIdAsync(Guid id, Guid? currentUserId = null);
     Task<EventDto?> UpdateAsync(Guid id, UpdateEventRequest request, Guid userId);
     Task<bool> DeleteAsync(Guid id, Guid userId);
+    Task<EventDto?> ClearRegistrationDeadlineAsync(Guid id, Guid userId);
     Task<RegistrationResultDto> RegisterAsync(Guid eventId, Guid userId, string? position = null);
     Task<bool> CancelRegistrationAsync(Guid eventId, Guid userId);
-    Task<List<EventRegistrationDto>> GetRegistrationsAsync(Guid eventId);
+    /// <summary>
+    /// Roster and waitlist as the viewer may see it: every field for someone who can manage
+    /// the event; for anyone else (null = anonymous) other people's email, phone, Venmo
+    /// handle, role, payment details and waiver flag are blanked. Keys are never removed.
+    /// </summary>
+    Task<List<EventRegistrationDto>> GetRegistrationsAsync(Guid eventId, Guid? viewerUserId);
     Task<List<EventDto>> GetUserRegistrationsAsync(Guid userId);
 
     // Payment methods (Phase 4)
@@ -49,9 +55,10 @@ public interface IEventService
 
     /// <summary>
     /// Pre-publish waitlist view for registered/waitlisted viewers when ShowWaitlistBeforePublish
-    /// is on: ordered waitlist with names and positions, payment details stripped.
+    /// is on: ordered waitlist with names and positions, payment details stripped and other
+    /// people's contact details blanked.
     /// </summary>
-    Task<List<EventRegistrationDto>> GetPrePublishWaitlistAsync(Guid eventId);
+    Task<List<EventRegistrationDto>> GetPrePublishWaitlistAsync(Guid eventId, Guid? viewerUserId);
 
     /// <summary>
     /// Publish a draft event (organizer only): makes it visible to members, opens

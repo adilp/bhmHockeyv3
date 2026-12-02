@@ -6,9 +6,12 @@ public interface ITournamentAdminService
 {
     /// <summary>
     /// Gets all admins for a tournament.
-    /// Returns list of admins with user details.
+    /// Returns list of admins with user details. The email field is always present but
+    /// only filled in for the right viewer (null = nobody signed in): an admin's own row
+    /// carries their own address; someone who administers the tournament gets the masked
+    /// form of the other admins' addresses; everyone else gets an empty string.
     /// </summary>
-    Task<List<TournamentAdminDto>> GetAdminsAsync(Guid tournamentId);
+    Task<List<TournamentAdminDto>> GetAdminsAsync(Guid tournamentId, Guid? viewerUserId);
 
     /// <summary>
     /// Adds a new admin to the tournament.

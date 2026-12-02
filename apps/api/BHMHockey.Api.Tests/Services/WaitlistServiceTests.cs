@@ -785,7 +785,7 @@ public class WaitlistServiceTests : IDisposable
             EventId = evt.Id,
             UserId = verifiedUser1.Id,
             Status = "Waitlisted",
-            WaitlistPosition = 1,
+            WaitlistPosition = 1, // same place in line as the other: the tie goes to the id
             PaymentStatus = "Verified",
             RegisteredPosition = "Skater",
             RegisteredAt = sameTime
@@ -798,7 +798,7 @@ public class WaitlistServiceTests : IDisposable
             EventId = evt.Id,
             UserId = verifiedUser2.Id,
             Status = "Waitlisted",
-            WaitlistPosition = 2,
+            WaitlistPosition = 1,
             PaymentStatus = "Verified",
             RegisteredPosition = "Skater",
             RegisteredAt = sameTime // Same time

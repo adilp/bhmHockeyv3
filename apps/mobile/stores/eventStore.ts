@@ -3,12 +3,10 @@ import { eventService } from '@bhmhockey/api-client';
 import type { EventDto, CreateEventRequest, Position, TeamAssignment, RegistrationResultDto, PaymentStatus, WaitlistOrderItem, PaymentUpdateResultDto, PublishResultDto, UserSearchResultDto, SkillLevel } from '@bhmhockey/shared';
 
 /** Extract message from ApiError objects or Error instances */
-export function getErrorMessage(error: unknown, fallback: string): string {
-  if (error && typeof error === 'object' && 'message' in error && typeof (error as any).message === 'string') {
-    return (error as any).message || fallback;
-  }
-  return fallback;
-}
+import { getErrorMessage } from '../utils/errors';
+
+// Re-exported: stores and tests import it from here
+export { getErrorMessage };
 
 interface EventState {
   // State
@@ -171,7 +169,8 @@ export const useEventStore = create<EventState>((set, get) => ({
       ...event,
       isRegistered: true,
       registeredCount: isGoalie ? event.registeredCount : event.registeredCount + 1,
-      myPaymentStatus: event.cost > 0 ? 'Pending' : undefined,
+      // Someone who runs the game is rostered as paid (they would be verifying themselves)
+      myPaymentStatus: event.cost > 0 ? (event.canManage ? 'Verified' : 'Pending') : undefined,
       amIWaitlisted: false,
       myWaitlistPosition: undefined,
       myWaitlistPaymentEligible: null,
@@ -192,8 +191,15 @@ export const useEventStore = create<EventState>((set, get) => ({
       myWaitlistPaymentEligible: payEligible ?? null,
     });
 
-    // Only do optimistic update if there's room
-    if (hasRoom) {
+    // Show "Registered" straight away only when that is what the server will
+    // answer: an open spot on a free game, or on a paid game the player runs
+    // themselves. Every other paid sign-up lands on the waitlist until payment
+    // is verified, and must not flash "Registered" first.
+    const goesStraightToRoster = targetEvent
+      ? hasRoom && (targetEvent.cost <= 0 || targetEvent.canManage)
+      : false;
+
+    if (goesStraightToRoster) {
       set({
         processingEventId: eventId,
         events: events.map(e => e.id === eventId ? updateEventAsRegistered(e) : e),
@@ -207,36 +213,24 @@ export const useEventStore = create<EventState>((set, get) => ({
     try {
       const result = await eventService.register(eventId, position);
 
-      // Update state based on actual result
-      if (result.status === 'Registered') {
-        const registeredEvent = events.find(e => e.id === eventId);
-        if (registeredEvent) {
-          const updatedEvent = updateEventAsRegistered(registeredEvent);
-          set({
-            events: events.map(e => e.id === eventId ? updatedEvent : e),
-            selectedEvent: selectedEvent?.id === eventId ? updateEventAsRegistered(selectedEvent) : selectedEvent,
-            myRegistrations: [...myRegistrations, updatedEvent],
-            processingEventId: null,
-          });
-        } else {
-          set({ processingEventId: null });
-        }
-      } else if (result.status === 'Waitlisted') {
-        // User was added to waitlist
-        const waitlistPosition = result.waitlistPosition ?? 1;
-        const waitlistedEvent = events.find(e => e.id === eventId);
-        if (waitlistedEvent) {
-          const updatedEvent = updateEventAsWaitlisted(waitlistedEvent, waitlistPosition, result.payEligible);
-          set({
-            events: events.map(e => e.id === eventId ? updatedEvent : e),
-            selectedEvent: selectedEvent?.id === eventId ? updateEventAsWaitlisted(selectedEvent, waitlistPosition, result.payEligible) : selectedEvent,
-            myRegistrations: [...myRegistrations, updatedEvent],
-            processingEventId: null,
-          });
-        } else {
-          set({ processingEventId: null });
-        }
-      }
+      // Show what the server actually did. `events` and `selectedEvent` are the
+      // copies from before the optimistic update, so a guess that turned out
+      // wrong is replaced, not built upon - including when the game is open on
+      // screen but not in the list (opened from a link or an organization page).
+      const applyResult = (event: EventDto): EventDto =>
+        result.status === 'Waitlisted'
+          ? updateEventAsWaitlisted(event, result.waitlistPosition ?? 1, result.payEligible)
+          : updateEventAsRegistered(event);
+
+      const base = events.find(e => e.id === eventId) ?? (selectedEvent?.id === eventId ? selectedEvent : undefined);
+      set({
+        events: events.map(e => e.id === eventId ? applyResult(e) : e),
+        selectedEvent: selectedEvent?.id === eventId ? applyResult(selectedEvent) : selectedEvent,
+        myRegistrations: base
+          ? [...myRegistrations.filter(e => e.id !== eventId), applyResult(base)]
+          : myRegistrations,
+        processingEventId: null,
+      });
 
       return result;
     } catch (error: any) {

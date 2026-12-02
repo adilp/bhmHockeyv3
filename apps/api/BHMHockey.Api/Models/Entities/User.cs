@@ -18,6 +18,14 @@ public class User
 
     public string Role { get; set; } = "Player"; // Player, Organizer, Admin
     public bool IsActive { get; set; } = true;
+
+    // Session revocation. Every login token carries the value this had when it
+    // was issued, and a token is only honoured while the two still match, so
+    // adding one here signs the account out everywhere (password change or
+    // reset, account deletion). Tokens issued before the column existed carry
+    // no value and count as 0, the column's default.
+    public int TokenVersion { get; set; } = 0;
+
     // D-League team (optional, and only meaningful for D-League players).
     // Cleared automatically when no position is D-League.
     public string? DLeagueTeam { get; set; }
@@ -29,6 +37,14 @@ public class User
     // the game-results endpoints; deliberately NOT on UserDto, so no existing
     // response changes shape. The column has a database default of false.
     public bool HideGameStats { get; set; } = false;
+
+    // Set when an app admin issues a temporary password; cleared when the user
+    // chooses their own (change password or email reset). The app sends a
+    // flagged user to Change Password. Database default false.
+    public bool MustChangePassword { get; set; } = false;
+    // When the admin-issued temporary password stops working for login.
+    // Null whenever the current password is one the user chose.
+    public DateTime? TemporaryPasswordExpiresAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

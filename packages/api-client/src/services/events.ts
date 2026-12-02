@@ -69,6 +69,16 @@ export const eventService = {
   },
 
   /**
+   * Remove an event's registration deadline, so sign-ups stay open until the
+   * game is played. `update` cannot do this: leaving the deadline out of an
+   * update means "unchanged".
+   */
+  async clearRegistrationDeadline(id: string): Promise<EventDto> {
+    const response = await apiClient.instance.delete<EventDto>(`/events/${id}/registration-deadline`);
+    return response.data;
+  },
+
+  /**
    * Cancel/delete event
    */
   async cancel(id: string): Promise<void> {

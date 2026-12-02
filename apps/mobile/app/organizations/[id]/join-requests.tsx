@@ -14,6 +14,7 @@ import type { OrganizationJoinRequest } from '@bhmhockey/shared';
 import { useOrganizationStore } from '../../../stores/organizationStore';
 import { Badge } from '../../../components';
 import { colors, spacing, radius } from '../../../theme';
+import { getErrorMessage } from '../../../utils/errors';
 
 function formatRequestedAt(dateString: string): string {
   // Timestamps come back as UTC but may not carry the "Z" suffix
@@ -59,7 +60,7 @@ export default function JoinRequestsScreen() {
       // "All" so an admin can revisit (and reverse) past denials
       await fetchJoinRequests(id, 'All');
     } catch (error) {
-      Alert.alert('Error', 'Failed to load join requests');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to load join requests'));
       router.back();
     } finally {
       setIsLoading(false);

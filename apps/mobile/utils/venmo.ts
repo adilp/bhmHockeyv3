@@ -13,13 +13,21 @@ import { Linking, Alert } from 'react-native';
  * by Venmo and may change. This is a "best-effort convenience" feature.
  * The same pattern is used by apps like Splitwise.
  */
+/** The handle without surrounding spaces or a leading "@". */
+export function cleanVenmoHandle(venmoHandle: string): string {
+  const trimmed = (venmoHandle ?? '').trim();
+  return trimmed.startsWith('@') ? trimmed.slice(1) : trimmed;
+}
+
 export function buildVenmoPaymentUrl(
   venmoHandle: string,
   amount: number,
   note: string
 ): string {
-  // Remove @ prefix if present
-  const handle = venmoHandle.startsWith('@') ? venmoHandle.slice(1) : venmoHandle;
+  // The handle is somebody else's text going into a link. Encoded, it can only
+  // ever be the recipient: characters like & or # in it cannot add or replace
+  // other parts of the link (the amount, the note, who is paid).
+  const handle = encodeURIComponent(cleanVenmoHandle(venmoHandle));
 
   // URL encode the note
   const encodedNote = encodeURIComponent(note);
@@ -32,8 +40,8 @@ export function buildVenmoPaymentUrl(
  * Build fallback web URL for Venmo (if app not installed)
  */
 export function buildVenmoWebUrl(venmoHandle: string): string {
-  const handle = venmoHandle.startsWith('@') ? venmoHandle.slice(1) : venmoHandle;
-  return `https://venmo.com/${handle}`;
+  // Encoded for the same reason as above: it stays one path segment on venmo.com
+  return `https://venmo.com/${encodeURIComponent(cleanVenmoHandle(venmoHandle))}`;
 }
 
 /**

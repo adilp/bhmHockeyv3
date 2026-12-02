@@ -55,8 +55,12 @@ public interface ITournamentTeamMemberService
     /// </summary>
     /// <param name="tournamentId">Tournament ID</param>
     /// <param name="teamId">Team ID</param>
+    /// <param name="viewerUserId">Who is asking (null = nobody signed in). Decides whether
+    /// each member's email is filled in: a member always gets their own; a tournament admin
+    /// gets the address of members who accepted and a masked form for pending/declined
+    /// invitations; everyone else gets an empty string.</param>
     /// <returns>List of team members with all statuses</returns>
-    Task<List<TournamentTeamMemberDto>> GetTeamMembersAsync(Guid tournamentId, Guid teamId);
+    Task<List<TournamentTeamMemberDto>> GetTeamMembersAsync(Guid tournamentId, Guid teamId, Guid? viewerUserId);
 
     /// <summary>
     /// Transfers captaincy to another team member. Only current captain can transfer.
@@ -81,9 +85,10 @@ public interface ITournamentTeamMemberService
     /// </summary>
     /// <param name="tournamentId">Tournament ID</param>
     /// <param name="teamId">Team ID</param>
-    /// <param name="query">Search query (email or name, partial match)</param>
+    /// <param name="query">Search query: part of a first or last name, or a complete email address</param>
     /// <param name="userId">User performing the search (captain or admin)</param>
-    /// <returns>List of matching users (max 20), excluding users already on the team</returns>
+    /// <returns>List of matching users (max 20) with their email masked, excluding guest
+    /// players and users already on the team</returns>
     /// <exception cref="UnauthorizedAccessException">If user is not team captain or tournament admin</exception>
     Task<List<UserSearchResultDto>> SearchUsersAsync(
         Guid tournamentId,

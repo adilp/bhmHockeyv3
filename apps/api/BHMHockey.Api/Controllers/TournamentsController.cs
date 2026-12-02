@@ -683,7 +683,7 @@ public class TournamentsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<List<TournamentTeamMemberDto>>> GetTeamMembers(Guid id, Guid teamId)
     {
-        var members = await _teamMemberService.GetTeamMembersAsync(id, teamId);
+        var members = await _teamMemberService.GetTeamMembersAsync(id, teamId, GetCurrentUserIdOrNull());
         return Ok(members);
     }
 
@@ -815,8 +815,8 @@ public class TournamentsController : ControllerBase
     /// </remarks>
     /// <param name="id">Tournament ID</param>
     /// <param name="teamId">Team ID</param>
-    /// <param name="query">Search query (email or name, partial match)</param>
-    /// <response code="200">Returns list of matching users</response>
+    /// <param name="query">Search query: part of a name, or a complete email address</param>
+    /// <response code="200">Returns list of matching users (emails masked)</response>
     /// <response code="400">Invalid query (too short)</response>
     /// <response code="401">Not authenticated</response>
     /// <response code="403">Not authorized to search users for this team</response>
@@ -987,9 +987,11 @@ public class TournamentsController : ControllerBase
             var matches = await _bracketGenerationService.GenerateBracketAsync(id, userId);
             return Ok(matches);
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException ex)
         {
-            return Unauthorized();
+            // "Not a tournament admin" is a permission failure: 403. A 401 would
+            // tell the app its session is dead and sign the user out.
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {
@@ -1011,9 +1013,11 @@ public class TournamentsController : ControllerBase
             await _bracketGenerationService.ClearBracketAsync(id, userId);
             return NoContent();
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException ex)
         {
-            return Unauthorized();
+            // "Not a tournament admin" is a permission failure: 403. A 401 would
+            // tell the app its session is dead and sign the user out.
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {
@@ -1484,7 +1488,7 @@ public class TournamentsController : ControllerBase
     [ProducesResponseType(typeof(List<TournamentAdminDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<List<TournamentAdminDto>>> GetAdmins(Guid id)
     {
-        var admins = await _adminService.GetAdminsAsync(id);
+        var admins = await _adminService.GetAdminsAsync(id, GetCurrentUserIdOrNull());
         return Ok(admins);
     }
 

@@ -26,6 +26,21 @@ export function getPaymentBadgeInfo(status?: PaymentStatus | null): PaymentBadge
 }
 
 /**
+ * Whether a waitlist row shows a payment badge.
+ *
+ * Organizers see one on every row, as before. Anyone else sees a badge only where
+ * the server sent a payment status - which, for a viewer who does not manage the
+ * event, is their own row. Other players' statuses are no longer sent to them, and
+ * a missing status must not be drawn as "Unpaid".
+ */
+export function showsWaitlistPaymentBadge(
+  canManage: boolean,
+  status?: PaymentStatus | null
+): boolean {
+  return canManage || !!status;
+}
+
+/**
  * Same mapping, but addressed to the viewer about their OWN registration:
  * "Unpaid" becomes the action prompt "Send Payment". Organizer views of
  * other players keep getPaymentBadgeInfo's "Unpaid".

@@ -358,7 +358,8 @@ export default function EventDetailScreen() {
                 'The organizer will verify your payment. You can check your Venmo app to confirm the transaction.'
               );
             } else {
-              Alert.alert('Error', 'Failed to mark payment. Please try again.');
+              // The store keeps the server's reason (e.g. no open spot yet - don't pay)
+              Alert.alert('Error', useEventStore.getState().error || 'Failed to mark payment. Please try again.');
             }
           },
         },

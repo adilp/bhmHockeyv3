@@ -4,6 +4,7 @@ using System.Text;
 using BHMHockey.Api.Data;
 using BHMHockey.Api.Models.DTOs;
 using BHMHockey.Api.Models.Entities;
+using BHMHockey.Api.Security;
 using Microsoft.EntityFrameworkCore;
 
 namespace BHMHockey.Api.Services;
@@ -28,24 +29,27 @@ public class PasswordResetService : IPasswordResetService
     // A million possible codes; five guesses per request makes guessing hopeless
     private const int MaxCodeAttempts = 5;
 
-    // Matches ChangePasswordAsync
-    private const int MinPasswordLength = 6;
-
     private readonly AppDbContext _context;
     private readonly IEmailSender _emailSender;
     private readonly IConfiguration _configuration;
+    private readonly IAccountSessionService _sessions;
     private readonly ILogger<PasswordResetService> _logger;
+    private readonly ILoginThrottle _loginThrottle;
 
     public PasswordResetService(
         AppDbContext context,
         IEmailSender emailSender,
         IConfiguration configuration,
-        ILogger<PasswordResetService> logger)
+        IAccountSessionService sessions,
+        ILogger<PasswordResetService> logger,
+        ILoginThrottle loginThrottle)
     {
         _context = context;
         _emailSender = emailSender;
         _configuration = configuration;
+        _sessions = sessions;
         _logger = logger;
+        _loginThrottle = loginThrottle;
     }
 
     private int ExpiryMinutes =>
@@ -125,13 +129,13 @@ public class PasswordResetService : IPasswordResetService
 
     public async Task ConfirmResetAsync(ConfirmPasswordResetRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < MinPasswordLength)
-        {
-            throw new InvalidOperationException($"New password must be at least {MinPasswordLength} characters");
-        }
+        // The rules that need no account (length, common passwords) come first, so
+        // a password that can never be accepted does not use up a code attempt
+        PasswordPolicy.EnsureAcceptable(request.NewPassword);
 
         var now = DateTime.UtcNow;
         PasswordResetToken? reset;
+        var tookCodeAttempt = false;
 
         if (!string.IsNullOrWhiteSpace(request.Token))
         {
@@ -160,18 +164,27 @@ public class PasswordResetService : IPasswordResetService
                 throw new InvalidOperationException(InvalidMessage);
             }
 
+            // Every guess first takes one of the request's attempts, in a single
+            // conditional UPDATE whose affected-row count is the answer. Requests sent
+            // in parallel therefore cannot all read "attempts remaining" and each get a
+            // guess: the database hands out at most MaxCodeAttempts, and a guess that
+            // did not get one is refused before its code is even looked at.
+            if (!await TryClaimCodeAttemptAsync(reset, now))
+            {
+                _logger.LogWarning(
+                    "Password reset code refused for user {UserId}: no attempts left on this request",
+                    reset.UserId);
+                throw new InvalidOperationException(InvalidMessage);
+            }
+            tookCodeAttempt = true;
+
             if (!CodeMatches(reset, request.Code.Trim()))
             {
-                reset.FailedAttempts++;
-                if (reset.FailedAttempts >= MaxCodeAttempts)
-                {
-                    reset.InvalidatedAt = now;
-                }
-                await _context.SaveChangesAsync();
+                var attempts = await CloseCodeIfExhaustedAsync(reset, now);
 
                 _logger.LogWarning(
                     "Wrong password reset code for user {UserId} (attempt {Attempt} of {Max})",
-                    reset.UserId, reset.FailedAttempts, MaxCodeAttempts);
+                    reset.UserId, attempts, MaxCodeAttempts);
                 throw new InvalidOperationException(InvalidMessage);
             }
         }
@@ -186,8 +199,28 @@ public class PasswordResetService : IPasswordResetService
             throw new InvalidOperationException(InvalidMessage);
         }
 
+        // Now the rules that depend on whose account it is (their name, their
+        // email). The link or code is not used up, so they can pick again.
+        var personalProblem = PasswordPolicy.Check(request.NewPassword, PasswordContext.For(user));
+        if (personalProblem != null)
+        {
+            // The code was right, so this was not a guess: hand its attempt back,
+            // or five refused passwords would close a request whose code is known
+            if (tookCodeAttempt)
+            {
+                await ReturnCodeAttemptAsync(reset);
+            }
+            throw new InvalidOperationException(personalProblem);
+        }
+
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+        // A reset means the old password may be in someone else's hands: end
+        // every token issued so far, on every device
+        user.TokenVersion++;
         user.UpdatedAt = now;
+        TemporaryPassword.Clear(user);
+        // Every device was just signed out, so none should keep being notified
+        await DevicePushTokens.RemoveAllAsync(_context, user, now);
         reset.UsedAt = now;
 
         var others = await _context.PasswordResetTokens
@@ -199,7 +232,90 @@ public class PasswordResetService : IPasswordResetService
         }
 
         await _context.SaveChangesAsync();
+        _sessions.Evict(user.Id);
+        // Failed logins against the old password should not delay the new one
+        _loginThrottle.ForgetLoginFailures(user.Email);
         _logger.LogInformation("Password reset completed for user {UserId}", user.Id);
+    }
+
+    /// <summary>
+    /// Takes one code attempt for this request, atomically. On PostgreSQL this is one
+    /// statement - UPDATE ... SET FailedAttempts = FailedAttempts + 1 WHERE the row is
+    /// still live AND FailedAttempts is under the limit - so the count and the check
+    /// cannot be separated by another request: the row lock serializes the guesses and
+    /// exactly MaxCodeAttempts of them ever see one row affected. Returns false when no
+    /// attempt was left (or the request stopped being live in the meantime).
+    ///
+    /// The EF in-memory provider (unit tests) has no ExecuteUpdate; there the same rule
+    /// is applied to the stored row as it is NOW, not as it was read earlier. Virtual
+    /// so a test can stand in for "other requests got there first".
+    /// </summary>
+    protected virtual async Task<bool> TryClaimCodeAttemptAsync(PasswordResetToken reset, DateTime now)
+    {
+        if (_context.Database.IsRelational())
+        {
+            var claimed = await _context.PasswordResetTokens
+                .Where(t => t.Id == reset.Id
+                    && t.UsedAt == null && t.InvalidatedAt == null && t.ExpiresAt > now
+                    && t.FailedAttempts < MaxCodeAttempts)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.FailedAttempts, t => t.FailedAttempts + 1));
+            return claimed == 1;
+        }
+
+        var stored = await _context.PasswordResetTokens.AsNoTracking().FirstOrDefaultAsync(t => t.Id == reset.Id);
+        if (stored == null || !IsLive(stored, now))
+        {
+            return false;
+        }
+        reset.FailedAttempts = stored.FailedAttempts + 1;
+        await _context.SaveChangesAsync();
+        return true;
+    }
+
+    /// <summary>
+    /// Gives back the attempt a correct code took, when the reset then stopped for a
+    /// reason that has nothing to do with the code. Only reachable with the right
+    /// code, so it cannot be used to buy extra guesses.
+    /// </summary>
+    private async Task ReturnCodeAttemptAsync(PasswordResetToken reset)
+    {
+        if (_context.Database.IsRelational())
+        {
+            await _context.PasswordResetTokens
+                .Where(t => t.Id == reset.Id && t.UsedAt == null && t.FailedAttempts > 0)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.FailedAttempts, t => t.FailedAttempts - 1));
+            return;
+        }
+
+        if (reset.FailedAttempts > 0)
+        {
+            reset.FailedAttempts--;
+            await _context.SaveChangesAsync();
+        }
+    }
+
+    /// <summary>
+    /// After a wrong guess: once the attempts are used up the request is closed for
+    /// good (InvalidatedAt), as before. Also conditional, so it is safe to run from
+    /// several requests at once. Returns the attempts used so far, for the log.
+    /// </summary>
+    private async Task<int> CloseCodeIfExhaustedAsync(PasswordResetToken reset, DateTime now)
+    {
+        if (_context.Database.IsRelational())
+        {
+            await _context.PasswordResetTokens
+                .Where(t => t.Id == reset.Id && t.InvalidatedAt == null && t.FailedAttempts >= MaxCodeAttempts)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.InvalidatedAt, (DateTime?)now));
+            return await _context.PasswordResetTokens.AsNoTracking()
+                .Where(t => t.Id == reset.Id).Select(t => t.FailedAttempts).FirstOrDefaultAsync();
+        }
+
+        if (reset.FailedAttempts >= MaxCodeAttempts && reset.InvalidatedAt == null)
+        {
+            reset.InvalidatedAt = now;
+            await _context.SaveChangesAsync();
+        }
+        return reset.FailedAttempts;
     }
 
     private static bool IsLive(PasswordResetToken reset, DateTime now) =>

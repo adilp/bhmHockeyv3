@@ -166,7 +166,7 @@ public class UsersControllerTests
 
         var claims = new List<Claim> { new Claim("sub", userId.ToString()) };
         SetupControllerWithClaims(claims);
-        _mockUserService.Setup(s => s.UpdatePushTokenAsync(userId, request.PushToken))
+        _mockUserService.Setup(s => s.UpdatePushTokenAsync(userId, request.PushToken, It.IsAny<string?>()))
             .Returns(Task.CompletedTask);
 
         // Act
@@ -185,7 +185,7 @@ public class UsersControllerTests
 
         var claims = new List<Claim> { new Claim("sub", userId.ToString()) };
         SetupControllerWithClaims(claims);
-        _mockUserService.Setup(s => s.UpdatePushTokenAsync(userId, request.PushToken))
+        _mockUserService.Setup(s => s.UpdatePushTokenAsync(userId, request.PushToken, It.IsAny<string?>()))
             .ThrowsAsync(new InvalidOperationException("User not found"));
 
         // Act

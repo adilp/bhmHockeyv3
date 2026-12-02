@@ -76,7 +76,11 @@ public class RosterPublishService : IRosterPublishService
             // Mark as sent regardless of push token (prevents re-query)
             markSent(evt, now);
 
-            if (string.IsNullOrEmpty(evt.Creator.PushToken))
+            // Everyone who runs the game with a device to reach, not only its creator
+            var managers = (await EventManagers.GetAsync(_context, evt))
+                .Where(m => !string.IsNullOrEmpty(m.PushToken))
+                .ToList();
+            if (managers.Count == 0)
             {
                 _logger.LogWarning(
                     "Cannot send {Time} publish reminder for event {EventId} - organizer has no push token",
@@ -86,15 +90,18 @@ public class RosterPublishService : IRosterPublishService
             }
 
             var eventName = evt.Name ?? "Hockey Game";
-            await _notificationService.SendPushNotificationAsync(
-                evt.Creator.PushToken,
-                "Roster Not Published",
-                $"Your roster for {eventName} isn't published yet. Game starts in {timeDescription}!",
-                new { eventId = evt.Id.ToString(), type = "publish_reminder" },
-                userId: evt.CreatorId,
-                type: "publish_reminder",
-                organizationId: evt.OrganizationId,
-                eventId: evt.Id);
+            foreach (var manager in managers)
+            {
+                await _notificationService.SendPushNotificationAsync(
+                    manager.PushToken!,
+                    "Roster Not Published",
+                    $"Your roster for {eventName} isn't published yet. Game starts in {timeDescription}!",
+                    new { eventId = evt.Id.ToString(), type = "publish_reminder" },
+                    userId: manager.Id,
+                    type: "publish_reminder",
+                    organizationId: evt.OrganizationId,
+                    eventId: evt.Id);
+            }
 
             await _context.SaveChangesAsync();
 

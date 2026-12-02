@@ -21,6 +21,7 @@ import {
   buildPositionsFromState,
 } from '../../components';
 import { colors, spacing, radius } from '../../theme';
+import { PASSWORD_HINT, validateNewPassword } from '../../utils/passwordReset';
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -48,8 +49,9 @@ export default function RegisterScreen() {
       return;
     }
 
-    if (password !== confirmPassword) {
-      Alert.alert('Error', 'Passwords do not match');
+    const passwordProblem = validateNewPassword(password, confirmPassword);
+    if (passwordProblem) {
+      Alert.alert('Error', passwordProblem);
       return;
     }
 
@@ -140,6 +142,7 @@ export default function RegisterScreen() {
               secureTextEntry
               autoComplete="password-new"
               editable={!loading}
+              hint={PASSWORD_HINT}
             />
 
             <FormInput

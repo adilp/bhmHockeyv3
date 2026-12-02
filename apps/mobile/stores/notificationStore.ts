@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getErrorMessage } from '../utils/errors';
 import { notificationService } from '@bhmhockey/api-client';
 import type { Notification } from '@bhmhockey/shared';
 
@@ -63,7 +64,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
       });
     } catch (error) {
       set({
-        error: error instanceof Error ? error.message : 'Failed to load notifications',
+        error: getErrorMessage(error, 'Failed to load notifications'),
         isLoading: false,
         isLoadingMore: false,
       });
@@ -99,7 +100,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
       });
     } catch (error) {
       set({
-        error: error instanceof Error ? error.message : 'Failed to mark notification as read',
+        error: getErrorMessage(error, 'Failed to mark notification as read'),
       });
     }
   },
@@ -119,7 +120,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
       }));
     } catch (error) {
       set({
-        error: error instanceof Error ? error.message : 'Failed to mark all as read',
+        error: getErrorMessage(error, 'Failed to mark all as read'),
       });
     }
   },
@@ -141,7 +142,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
       });
     } catch (error) {
       set({
-        error: error instanceof Error ? error.message : 'Failed to delete notification',
+        error: getErrorMessage(error, 'Failed to delete notification'),
       });
     }
   },

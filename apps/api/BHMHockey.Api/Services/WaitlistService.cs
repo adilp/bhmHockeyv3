@@ -140,7 +140,8 @@ public class WaitlistService : IWaitlistService
             await NotifyRegistrationExpiredAsync(registration);
 
             // Promote next verified user from waitlist
-            var promotionResult = await PromoteFromWaitlistAsync(registration.EventId, spotCount: 1);
+            var promotionResult = await PromoteFromWaitlistAsync(
+                registration.EventId, spotCount: 1, freedPosition: registration.RegisteredPosition);
             await SendPendingNotificationsAsync(promotionResult.PendingNotifications);
         }
     }
@@ -330,11 +331,18 @@ public class WaitlistService : IWaitlistService
     /// <param name="eventId">The event ID</param>
     /// <param name="spotCount">Number of spots to fill</param>
     /// <param name="callerOwnsTransaction">If true, notifications are deferred (caller sends after their commit)</param>
+    /// <param name="freedPosition">
+    /// The position ("Goalie" or "Skater") of whoever left the spot. The spot goes
+    /// to the first verified player in the organizer's waitlist order who plays
+    /// that position, so a goalie leaving does not pull in an extra skater and a
+    /// skater leaving does not pull in a third goalie. Null: any position.
+    /// </param>
     /// <returns>PromotionResult with promoted registrations and pending notifications</returns>
     public async Task<PromotionResult> PromoteFromWaitlistAsync(
         Guid eventId,
         int spotCount = 1,
-        bool callerOwnsTransaction = false)
+        bool callerOwnsTransaction = false,
+        string? freedPosition = null)
     {
         var result = new PromotionResult();
 
@@ -349,7 +357,8 @@ public class WaitlistService : IWaitlistService
             return result;
         }
 
-        // Get verified waitlist users ordered by RegisteredAt, then by Id
+        // Only players whose payment is verified are promoted automatically, in
+        // the order the organizer has the waitlist in (then by when they signed up)
         var verifiedUsers = await _context.EventRegistrations
             .Include(r => r.User)
             .Include(r => r.Event)
@@ -357,15 +366,42 @@ public class WaitlistService : IWaitlistService
             .Where(r => r.EventId == eventId
                      && r.Status == "Waitlisted"
                      && r.PaymentStatus == "Verified")
-            .OrderBy(r => r.RegisteredAt)
+            .OrderBy(r => r.WaitlistPosition ?? int.MaxValue)
+            .ThenBy(r => r.RegisteredAt)
             .ThenBy(r => r.Id)
             .ToListAsync();
 
+        // Skaters only fill skater spots that are really open (goalies do not
+        // count against MaxPlayers)
+        var freedGoalie = string.Equals(freedPosition, "Goalie", StringComparison.OrdinalIgnoreCase);
+        var openSkaterSpots = evt == null
+            ? spotCount
+            : evt.MaxPlayers - await _context.EventRegistrations.CountAsync(r =>
+                r.EventId == eventId && r.Status == "Registered" && r.RegisteredPosition != "Goalie");
+
         var spotsRemaining = spotCount;
 
-        // Promote verified users first
-        foreach (var registration in verifiedUsers.Take(spotsRemaining))
+        foreach (var registration in verifiedUsers)
         {
+            if (spotsRemaining <= 0)
+            {
+                break;
+            }
+
+            var isGoalie = registration.RegisteredPosition == "Goalie";
+            if (freedPosition != null && isGoalie != freedGoalie)
+            {
+                continue; // plays the other position
+            }
+            if (!isGoalie)
+            {
+                if (openSkaterSpots <= 0)
+                {
+                    continue; // the roster has no room for another skater
+                }
+                openSkaterSpots--;
+            }
+
             registration.Status = "Registered";
             registration.WaitlistPosition = null;
             registration.PromotedAt = DateTime.UtcNow;
@@ -435,19 +471,24 @@ public class WaitlistService : IWaitlistService
                         eventId: notification.Event.Id);
                 }
 
-                // Send organizer notification
-                if (!string.IsNullOrEmpty(notification.Organizer?.PushToken))
+                // Tell everyone who runs the game, not only whoever created it
+                var promotedEventName = notification.Event.Name ?? $"Event on {notification.Event.EventDate:MMM d}";
+                var promotedUserName = $"{notification.User.FirstName} {notification.User.LastName}".Trim();
+                if (string.IsNullOrEmpty(promotedUserName)) promotedUserName = notification.User.Email;
+
+                foreach (var manager in await EventManagers.GetAsync(_context, notification.Event, exceptUserId: notification.User.Id))
                 {
-                    var eventName = notification.Event.Name ?? $"Event on {notification.Event.EventDate:MMM d}";
-                    var userName = $"{notification.User.FirstName} {notification.User.LastName}".Trim();
-                    if (string.IsNullOrEmpty(userName)) userName = notification.User.Email;
+                    if (string.IsNullOrEmpty(manager.PushToken))
+                    {
+                        continue;
+                    }
 
                     await _notificationService.SendPushNotificationAsync(
-                        notification.Organizer.PushToken,
+                        manager.PushToken,
                         "Auto-Promotion",
-                        $"{userName} was auto-promoted from the waitlist for {eventName}",
+                        $"{promotedUserName} was auto-promoted from the waitlist for {promotedEventName}",
                         new { eventId = notification.Event.Id.ToString(), type = "auto_promotion" },
-                        userId: notification.Organizer.Id,
+                        userId: manager.Id,
                         type: "auto_promotion",
                         organizationId: notification.Event.OrganizationId,
                         eventId: notification.Event.Id);
