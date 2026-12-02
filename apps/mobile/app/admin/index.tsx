@@ -16,6 +16,7 @@ import { adminService } from '@bhmhockey/api-client';
 import { useAuthStore } from '../../stores/authStore';
 import type { AdminUserSearchResult, AdminPasswordResetResponse, AdminStatsResponse, UserRole } from '@bhmhockey/shared';
 import { colors, spacing, radius } from '../../theme';
+import { getErrorMessage } from '../../utils/errors';
 
 const ROLE_OPTIONS: UserRole[] = ['Player', 'Organizer', 'Admin'];
 
@@ -75,7 +76,7 @@ export default function AdminScreen() {
       }
     } catch (error: any) {
       console.error('Search failed:', error?.message);
-      const message = error?.message || error?.response?.data?.message || 'Failed to search users';
+      const message = getErrorMessage(error, 'Failed to search users');
       Alert.alert('Error', `${message} (Status: ${error?.statusCode || 'unknown'})`);
     } finally {
       setIsSearching(false);
@@ -110,7 +111,7 @@ export default function AdminScreen() {
               );
             } catch (error: any) {
               console.error('Password reset failed:', error);
-              const message = error?.message || 'Failed to reset password';
+              const message = getErrorMessage(error, 'Failed to reset password');
               Alert.alert('Error', message);
             } finally {
               setIsResetting(null);
@@ -144,7 +145,7 @@ export default function AdminScreen() {
               Alert.alert('Success', result.message);
             } catch (error: any) {
               console.error('Role update failed:', error);
-              const message = error?.message || error?.response?.data?.message || 'Failed to update role';
+              const message = getErrorMessage(error, 'Failed to update role');
               Alert.alert('Error', message);
             } finally {
               setIsUpdatingRole(null);

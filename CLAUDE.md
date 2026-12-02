@@ -183,7 +183,8 @@ curl -X POST "$API/organizations/$ORG_ID/badge-types" \
        "description":"Shown in the trophy case","iconName":"my_badge",
        "category":"special","sortPriority":10}'
 
-# Award it. Any active, non-ghost account is eligible, up to 200 per call.
+# Award it. Any non-ghost account is eligible (a deleted account too: it keeps
+# its history), up to 200 per call.
 # occasion is the line shown under the badge in the celebration and detail views.
 curl -X POST "$API/organizations/$ORG_ID/badges/award" \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -192,7 +193,7 @@ curl -X POST "$API/organizations/$ORG_ID/badges/award" \
 ```
 
 Awarding is idempotent and partial by design: the response reports each id as
-`awarded`, `already_held` or `unknown_user` (guests and deleted accounts read
+`awarded`, `already_held` or `unknown_user` (guests read
 as unknown) instead of failing the whole batch over one bad id. New awards land
 with `CelebratedAt = NULL`, which is what triggers the celebration modal.
 

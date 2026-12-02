@@ -5,6 +5,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 
 import * as Notifications from 'expo-notifications';
 import { initializeApiClient } from '@bhmhockey/api-client';
+import { clearCachedDataOnSignOut } from '../stores/clearOnSignOut';
 import type { WaiverSignatureDetails } from '@bhmhockey/shared';
 import { getApiUrl } from '../config/api';
 import { colors } from '../theme';
@@ -71,6 +72,11 @@ function RootLayoutContent() {
   const lastHandledNotificationId = useRef<string | null>(null);
   const deepLinkListener = useRef<ReturnType<typeof addDeepLinkListener> | null>(null);
   const lastHandledDeepLink = useRef<string | null>(null);
+
+  // Whenever the session ends (log out, account deleted, login refused by the
+  // server), drop every cached game, organization and notification so the next
+  // person to sign in on this phone starts clean
+  useEffect(() => clearCachedDataOnSignOut(), []);
 
   useEffect(() => {
     // Initialize API client on app startup

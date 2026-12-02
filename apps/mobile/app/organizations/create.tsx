@@ -3,6 +3,7 @@ import { useRouter, Stack } from 'expo-router';
 import { useOrganizationStore } from '../../stores/organizationStore';
 import { OrgForm, OrgFormData } from '../../components';
 import { colors } from '../../theme';
+import { getErrorMessage } from '../../utils/errors';
 
 export default function CreateOrganizationScreen() {
   const router = useRouter();
@@ -22,7 +23,7 @@ export default function CreateOrganizationScreen() {
       ]);
       return true;
     } catch (error) {
-      Alert.alert('Error', 'Failed to create organization. Please try again.');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to create organization. Please try again.'));
       return false;
     }
   };

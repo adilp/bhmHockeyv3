@@ -60,7 +60,7 @@ Installed apps cannot be force-updated, cannot refresh a token, and answer ANY 4
 
 - **Every authenticated request is checked against the account** (`SessionTokenValidation.OnTokenValidated` → `IAccountSessionService`): the user must exist and be active, the token's `token_version` claim must equal `User.TokenVersion`, and the token's `jti` must not be in `RevokedTokens`. Otherwise 401.
 - **A token with no `token_version` claim counts as version 0.** That is what keeps tokens issued before this existed working. Do not "tidy" it into a rejection.
-- **Sign an account out everywhere** by incrementing `User.TokenVersion` (password change, password reset, admin reset, account deletion). **Sign out one device** by adding its `jti` to `RevokedTokens` (`POST /api/auth/logout`, which also clears the account's push token).
+- **Sign an account out everywhere** by incrementing `User.TokenVersion` (password change, password reset, admin reset, account deletion). **Sign out one device** by adding its `jti` to `RevokedTokens` (`POST /api/auth/logout`, which also stops notifications to that device - see "Devices and push tokens").
 - **Cache:** account state is cached per user for 30 seconds (`AccountSessionCache.Lifetime`; single instance, `IMemoryCache`). Anything that changes `IsActive`, `Role`, `TokenVersion` or a user's revoked tokens MUST call `IAccountSessionService.Evict(userId)` after `SaveChangesAsync`, or the change waits out the cache. A change made straight in the database takes up to 30 seconds.
 - **Never answer 401 for the server's own trouble.** If the account lookup fails the request ends as 503 (`UseSessionCheckFailureAs503`), never 401. A rejection is also never issued from a cached copy alone - it is re-read from the database first.
 - **Never return 401 from a controller for anything but a bad or missing token.** A wrong current password, a permission failure, a business rule: use 400 / 403 / 404. A 401 logs the user out on their phone.
@@ -71,6 +71,22 @@ When adding fields to `User` entity, update ALL `UserDto` creation sites:
 - `AuthService.MapToUserDto()`
 - `EventService.MapToDto()` (multiple locations)
 - `NotificationPersistenceService`
+
+### Devices and push tokens (`Services/DevicePushTokens.cs`)
+- An account can be signed in on several devices. Each has a row in `DevicePushTokens` (token unique, plus `SessionId` = the `jti` of the login token the device used when it saved its push token). Logging out presents the same login token, which is how the server removes only that device - no app change needed, so installed apps get it too.
+- `User.PushToken` is kept: it always holds one of the account's device tokens, or null when it has none. Callers keep asking "does this user have a token?" and passing it on; `NotificationService.SendBatchPushNotificationsAsync` adds every other device of the account that owns each token, and sends in requests of at most 100 (Expo's limit).
+- Change devices only through `DevicePushTokens` (`SaveAsync`, `RemoveForSessionAsync`, `RemoveAllAsync`), never by writing `User.PushToken` directly, or the two drift apart. Anything that ends every login (password change/reset, account deletion) calls `RemoveAllAsync`.
+
+### Deleted accounts (`UserService.DeleteAccountAsync`, `AuthService.RegisterAsync`)
+- Deleting is a deactivation (`IsActive = false`). Kept: name, email, organization memberships, registrations for games already played, stats, badges. Removed: phone, Venmo handle, devices, admin roles, auto-roster entries, sign-ups for games not yet played; `Role` goes back to `Player`. An organization's only admin is refused until someone else is an admin.
+- **Memberships are kept and filtered**: member lists, member counts, admin lists and organization announcements skip users with `IsActive == false`. A new list or count over `OrganizationSubscriptions` / `OrganizationAdmins` must do the same.
+- **History still links to them**: results, past-game import and badge awards treat a deleted account like any other (only guests and unknown ids are skipped). Leaderboards and stat pages do not show them.
+- Signing up with a deleted account's email reactivates that account (same id, new password, details from the form). Emails are matched without regard to capitals or surrounding spaces at sign-up, login and reset.
+
+### Roster changes take turns (`Services/EventRosterLock.cs`)
+- Anything that counts a game's roster and then writes to it (sign-up, cancel, organizer removal, payment verification, move to roster, add player) first takes `EventRosterLock.AcquireAsync(_context, eventId)`: a transaction holding a row lock on the game. Load the game and count AFTER acquiring it, commit before sending notifications. New paths that fill or free a spot must do the same.
+- Automatic promotion (`WaitlistService.PromoteFromWaitlistAsync`) only promotes players whose payment is Verified, in the organizer's waitlist order, into the position that opened (`freedPosition`). Raising `MaxPlayers` promotes nobody, by design.
+- Notices meant for "the organizer" go to everyone who runs the game: `EventManagers.GetAsync` (every active admin of the organization, or the creator of a standalone game).
 
 ### Database
 - Migrations auto-apply on startup (Program.cs)

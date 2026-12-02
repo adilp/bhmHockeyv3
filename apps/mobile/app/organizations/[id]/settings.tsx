@@ -23,6 +23,7 @@ import { organizationService } from '@bhmhockey/api-client';
 import type { Organization, EventVisibility } from '@bhmhockey/shared';
 import { isValidGroupMeLink, GROUPME_LINK_ERROR } from '../../../utils/groupme';
 import { colors, spacing, radius } from '../../../theme';
+import { getErrorMessage } from '../../../utils/errors';
 
 const DAYS_OF_WEEK = [
   'Sunday',
@@ -112,7 +113,7 @@ export default function OrganizationSettingsScreen() {
       setDefaultStartAsDraft(org.defaultStartAsDraft ?? true);
       setGroupMeLink(org.groupMeLink ?? '');
     } catch (error) {
-      Alert.alert('Error', 'Failed to load organization');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to load organization'));
       router.back();
     } finally {
       setIsLoading(false);
@@ -218,7 +219,7 @@ export default function OrganizationSettingsScreen() {
         { text: 'OK', onPress: () => router.back() }
       ]);
     } catch (error) {
-      Alert.alert('Error', 'Failed to update event defaults');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to update event defaults'));
     } finally {
       setIsSaving(false);
     }

@@ -69,7 +69,7 @@ export const useOrganizationStore = create<OrganizationState>((set, get) => ({
       set({ organizations, isLoading: false });
     } catch (error) {
       set({
-        error: error instanceof Error ? error.message : 'Failed to fetch organizations',
+        error: getErrorMessage(error, 'Failed to fetch organizations'),
         isLoading: false
       });
     }
@@ -82,7 +82,7 @@ export const useOrganizationStore = create<OrganizationState>((set, get) => ({
       set({ mySubscriptions, isLoading: false });
     } catch (error) {
       set({
-        error: error instanceof Error ? error.message : 'Failed to fetch subscriptions',
+        error: getErrorMessage(error, 'Failed to fetch subscriptions'),
         isLoading: false
       });
     }
@@ -111,7 +111,7 @@ export const useOrganizationStore = create<OrganizationState>((set, get) => ({
       return newOrg;
     } catch (error) {
       set({
-        error: error instanceof Error ? error.message : 'Failed to create organization',
+        error: getErrorMessage(error, 'Failed to create organization'),
         isLoading: false
       });
       throw error;
@@ -188,7 +188,7 @@ export const useOrganizationStore = create<OrganizationState>((set, get) => ({
       set({
         organizations,
         mySubscriptions,
-        error: error instanceof Error ? error.message : 'Failed to unsubscribe'
+        error: getErrorMessage(error, 'Failed to unsubscribe')
       });
     }
   },
@@ -207,7 +207,7 @@ export const useOrganizationStore = create<OrganizationState>((set, get) => ({
       return true;
     } catch (error) {
       set({
-        error: error instanceof Error ? error.message : 'Failed to delete organization',
+        error: getErrorMessage(error, 'Failed to delete organization'),
       });
       return false;
     }

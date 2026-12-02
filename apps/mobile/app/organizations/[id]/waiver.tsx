@@ -15,6 +15,7 @@ import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { organizationService } from '@bhmhockey/api-client';
 import { useOrganizationStore } from '../../../stores/organizationStore';
 import { colors, spacing, radius } from '../../../theme';
+import { getErrorMessage } from '../../../utils/errors';
 
 export default function OrganizationWaiverScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -61,7 +62,7 @@ export default function OrganizationWaiverScreen() {
       setText(waiver?.text ?? '');
       setCurrentVersion(waiver?.version ?? null);
     } catch (error) {
-      Alert.alert('Error', 'Failed to load organization');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to load organization'));
       router.back();
     } finally {
       setIsLoading(false);

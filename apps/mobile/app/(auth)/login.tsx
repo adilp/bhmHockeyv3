@@ -18,6 +18,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { colors, spacing, radius } from '../../theme';
 import { EMAIL_PASSWORD_RESET_ENABLED } from '../../config/features';
 import { routeAfterSignIn } from '../../utils/passwordChangeGate';
+import { getErrorMessage } from '../../utils/errors';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -52,7 +53,7 @@ export default function LoginScreen() {
       Alert.alert('Request Sent', response.message);
     } catch (error: any) {
       console.error('Forgot password error:', error);
-      Alert.alert('Error', 'Failed to submit request. Please try again.');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to submit request. Please try again.'));
     } finally {
       setForgotPasswordLoading(false);
     }

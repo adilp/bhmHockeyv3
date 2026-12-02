@@ -6,6 +6,7 @@ import type { EventDto } from '@bhmhockey/shared';
 import { EventForm, EventFormData } from '../../components';
 import { useEventStore } from '../../stores/eventStore';
 import { colors, spacing, radius } from '../../theme';
+import { getErrorMessage } from '../../utils/errors';
 
 export default function EditEventScreen() {
   const router = useRouter();
@@ -29,7 +30,7 @@ export default function EditEventScreen() {
       const eventData = await eventService.getById(id);
       setEvent(eventData);
     } catch (error) {
-      Alert.alert('Error', 'Failed to load event');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to load event'));
       router.back();
     } finally {
       setIsLoading(false);
@@ -61,7 +62,7 @@ export default function EditEventScreen() {
       ]);
       return true;
     } catch (error) {
-      Alert.alert('Error', 'Failed to update event. Please try again.');
+      Alert.alert('Error', getErrorMessage(error, 'Failed to update event. Please try again.'));
       return false;
     } finally {
       setIsSaving(false);
@@ -91,11 +92,12 @@ export default function EditEventScreen() {
                   Alert.alert('Event Deleted', 'The event has been cancelled.');
                 }, 100);
               } else {
-                Alert.alert('Error', 'Failed to delete event. Please try again.');
+                // The store keeps the server's reason
+                Alert.alert('Error', useEventStore.getState().error || 'Failed to delete event. Please try again.');
               }
             } catch (error) {
               console.error('Delete event error:', error);
-              Alert.alert('Error', 'Failed to delete event. Please try again.');
+              Alert.alert('Error', getErrorMessage(error, 'Failed to delete event. Please try again.'));
             } finally {
               setIsDeleting(false);
             }
