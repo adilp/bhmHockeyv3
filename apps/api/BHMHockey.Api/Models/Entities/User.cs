@@ -37,6 +37,14 @@ public class User
     // the game-results endpoints; deliberately NOT on UserDto, so no existing
     // response changes shape. The column has a database default of false.
     public bool HideGameStats { get; set; } = false;
+
+    // Set when an app admin issues a temporary password; cleared when the user
+    // chooses their own (change password or email reset). The app sends a
+    // flagged user to Change Password. Database default false.
+    public bool MustChangePassword { get; set; } = false;
+    // When the admin-issued temporary password stops working for login.
+    // Null whenever the current password is one the user chose.
+    public DateTime? TemporaryPasswordExpiresAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

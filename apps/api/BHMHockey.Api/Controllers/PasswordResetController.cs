@@ -1,6 +1,8 @@
 using BHMHockey.Api.Models.DTOs;
+using BHMHockey.Api.Security;
 using BHMHockey.Api.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace BHMHockey.Api.Controllers;
 
@@ -12,6 +14,7 @@ namespace BHMHockey.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/auth/password-reset")]
+[EnableRateLimiting(LoginSecurityExtensions.AuthEndpointsPolicy)]
 public class PasswordResetController : ControllerBase
 {
     public const string RequestAcknowledgement =

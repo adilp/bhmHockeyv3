@@ -303,12 +303,13 @@ Or test with curl:
 # Health check
 curl http://localhost:5001/health
 
-# Register user
+# Register user (new passwords: 8+ characters, not a common password,
+# not built from the name or email)
 curl -X POST http://localhost:5001/api/auth/register \
   -H "Content-Type: application/json" \
   -d '{
     "email": "test@example.com",
-    "password": "Test123!",
+    "password": "<your-test-password>",
     "firstName": "Test",
     "lastName": "User"
   }'
@@ -318,7 +319,7 @@ curl -X POST http://localhost:5001/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{
     "email": "test@example.com",
-    "password": "Test123!"
+    "password": "<your-test-password>"
   }'
 ```
 

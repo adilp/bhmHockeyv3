@@ -27,6 +27,8 @@ npx expo start                 # Or directly in apps/mobile
 
 ```
 /                    → Auth check, redirects to (tabs) or (auth)
+                       (or to /settings/change-password while the account
+                       is on an admin-issued temporary password)
 /(auth)/login        → Login screen
 /(auth)/register     → Register screen
 /(tabs)/home         → Home tab (upcoming events)
@@ -67,6 +69,11 @@ catch (error) {
 - Stores: use `getErrorMessage(error, 'fallback')` in catch blocks
 - Components: after a failed store call, read `useEventStore.getState().error` for the real message
 - Direct API calls in components: use `getApiErrorMessage(error, 'fallback')` (defined in EventRosterTab)
+- Never read `error.response.data.message` - it does not exist on an `ApiError`, so the user only ever sees the fallback. The server's message is what tells someone why a password was rejected or how long to wait after too many attempts (HTTP 429)
+
+### Passwords
+- `utils/passwordReset.ts` holds `MIN_PASSWORD_LENGTH` (8, matching the API) and `PASSWORD_HINT`; use them instead of typing the number into a screen. The API has more rules (common passwords, passwords built from the user's name) and its message must be shown as-is
+- `User.mustChangePassword` (login response and `GET /users/me`) means the account is on an admin-issued temporary password. `utils/passwordChangeGate.ts` decides the routing; the guard in `app/_layout.tsx` keeps the user on Change Password until the flag clears
 
 ### Theme Usage
 ```typescript

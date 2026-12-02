@@ -188,6 +188,32 @@ grep -r '\[Route\(' apps/api/BHMHockey.Api/Controllers/
 | `ASPNETCORE_ENVIRONMENT` | Runtime environment | `Production` |
 | `Expo__AccessToken` | Expo push notifications (optional) | `your-expo-access-token` |
 | `Cors__AllowedOrigins` | Allowed CORS origins | `https://your-app.ondigitalocean.app` |
+| `LoginSecurity__ClientAddressHeader` | Optional. Header App Platform puts the caller's address in; the default ships in `appsettings.json` | `do-connecting-ip` |
+| `LoginSecurity__ClientAddressProxyHops` | Optional. Which value of that header to read, counted from the end | `1` |
+
+#### Login limits and the client address
+
+Login attempts and the auth endpoints are limited per client address. Behind
+App Platform every connection comes from DigitalOcean's ingress, so the API
+reads the caller's address from the `do-connecting-ip` header
+([DigitalOcean: where to find the client IP](https://docs.digitalocean.com/support/where-can-i-find-the-client-ip-address-of-a-request-connecting-to-my-app/)).
+None of the `LoginSecurity__*` variables need to be set; the full list and the
+defaults are in `apps/api/CLAUDE.md`.
+
+After a deploy, check the runtime logs for one of these two lines (each is
+written once per process, on the first request to an auth endpoint):
+
+- `Client addresses are being read from header 'do-connecting-ip' (1 value(s) on the first request, 1 proxy hop(s) configured; connection peer ...)`
+  - working. If it reports more than one value, the proxy chain adds more than
+  one address: set `LoginSecurity__ClientAddressProxyHops` to the position of
+  the real client counted from the end.
+- `Client address could not be determined: ...` - the header is missing or
+  holds a private address. Per-address limits are being skipped (per-account
+  limits still apply, nobody is locked out). Fix the header name or hop count.
+
+`Login refused: too many failed attempts from <address>` lines should show
+varied public addresses. The same private address on every line means the
+header is wrong.
 
 ### 3. Update Mobile App Config
 
@@ -378,7 +404,7 @@ curl https://YOUR-APP.ondigitalocean.app/
 # Register a test user
 curl -X POST https://YOUR-APP.ondigitalocean.app/api/auth/register \
   -H "Content-Type: application/json" \
-  -d '{"email":"test@example.com","password":"Test123!","firstName":"Test","lastName":"User"}'
+  -d '{"email":"test@example.com","password":"<8+ characters, not a common password>","firstName":"Test","lastName":"User"}'
 ```
 
 ### 3. Update Mobile App

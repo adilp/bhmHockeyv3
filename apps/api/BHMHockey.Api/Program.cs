@@ -4,6 +4,7 @@ using Microsoft.IdentityModel.Tokens;
 using System.Text;
 using System.Web;
 using BHMHockey.Api.Data;
+using BHMHockey.Api.Security;
 using BHMHockey.Api.Services;
 using BHMHockey.Api.Services.Background;
 
@@ -181,6 +182,10 @@ builder.Services.AddScoped<IEventVisibility, EventVisibility>();
 builder.Services.AddScoped<IGameResultService, GameResultService>();
 builder.Services.AddScoped<IPastGameService, PastGameService>();
 
+// Login hardening: client address behind the proxy, attempt throttling, and a
+// per-address limit on the sign-in endpoints. Optional "LoginSecurity" section.
+builder.Services.AddLoginSecurity(builder.Configuration);
+
 // Background Services
 builder.Services.AddHostedService<WaitlistBackgroundService>();
 builder.Services.AddHostedService<EventReminderBackgroundService>();
@@ -274,6 +279,9 @@ app.UseCors("AllowExpoApp");
 app.UseSessionCheckFailureAs503();
 app.UseAuthentication();
 app.UseAuthorization();
+
+// Per-address limit on the sign-in endpoints only (see LoginSecurityExtensions)
+app.UseLoginSecurity();
 
 app.MapControllers();
 

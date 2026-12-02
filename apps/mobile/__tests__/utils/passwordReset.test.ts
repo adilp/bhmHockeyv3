@@ -1,5 +1,6 @@
 import {
   MIN_PASSWORD_LENGTH,
+  PASSWORD_HINT,
   getResetErrorMessage,
   isValidEmail,
   normalizeResetCode,
@@ -39,17 +40,30 @@ describe('isValidEmail', () => {
 });
 
 describe('validateNewPassword', () => {
+  it('matches the API minimum of 8', () => {
+    expect(MIN_PASSWORD_LENGTH).toBe(8);
+  });
+
   it('accepts a long-enough matching password', () => {
-    expect(validateNewPassword('hockey1', 'hockey1')).toBeNull();
+    expect(validateNewPassword('rink-side-42', 'rink-side-42')).toBeNull();
+  });
+
+  it('accepts a password of exactly the minimum length', () => {
+    const exact = 'x'.repeat(MIN_PASSWORD_LENGTH);
+    expect(validateNewPassword(exact, exact)).toBeNull();
   });
 
   it('rejects a password shorter than the API minimum', () => {
     const short = 'x'.repeat(MIN_PASSWORD_LENGTH - 1);
-    expect(validateNewPassword(short, short)).toMatch(/at least 6/);
+    expect(validateNewPassword(short, short)).toMatch(/at least 8/);
   });
 
   it('rejects a mismatch', () => {
-    expect(validateNewPassword('hockey1', 'hockey2')).toBe('Passwords do not match');
+    expect(validateNewPassword('rink-side-42', 'rink-side-43')).toBe('Passwords do not match');
+  });
+
+  it('has a hint that states the minimum', () => {
+    expect(PASSWORD_HINT).toContain(`${MIN_PASSWORD_LENGTH} characters`);
   });
 
   it('reports length before mismatch', () => {
@@ -61,6 +75,13 @@ describe('getResetErrorMessage', () => {
   it('reads the message off an ApiError-shaped object', () => {
     expect(getResetErrorMessage({ message: 'This reset link or code is invalid', statusCode: 400 }, 'fallback'))
       .toBe('This reset link or code is invalid');
+  });
+
+  it('shows a password-rule rejection and a slow-down answer as the server worded them', () => {
+    expect(getResetErrorMessage({ message: 'Password must be at least 8 characters.', statusCode: 400 }, 'fallback'))
+      .toBe('Password must be at least 8 characters.');
+    expect(getResetErrorMessage({ message: 'Too many attempts. Try again in 2 minutes.', statusCode: 429 }, 'fallback'))
+      .toBe('Too many attempts. Try again in 2 minutes.');
   });
 
   it('falls back when there is no usable message', () => {

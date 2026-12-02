@@ -4,6 +4,7 @@ using System.Text;
 using BHMHockey.Api.Data;
 using BHMHockey.Api.Models.DTOs;
 using BHMHockey.Api.Models.Entities;
+using BHMHockey.Api.Security;
 using Microsoft.EntityFrameworkCore;
 
 namespace BHMHockey.Api.Services;
@@ -28,27 +29,27 @@ public class PasswordResetService : IPasswordResetService
     // A million possible codes; five guesses per request makes guessing hopeless
     private const int MaxCodeAttempts = 5;
 
-    // Matches ChangePasswordAsync
-    private const int MinPasswordLength = 6;
-
     private readonly AppDbContext _context;
     private readonly IEmailSender _emailSender;
     private readonly IConfiguration _configuration;
     private readonly IAccountSessionService _sessions;
     private readonly ILogger<PasswordResetService> _logger;
+    private readonly ILoginThrottle _loginThrottle;
 
     public PasswordResetService(
         AppDbContext context,
         IEmailSender emailSender,
         IConfiguration configuration,
         IAccountSessionService sessions,
-        ILogger<PasswordResetService> logger)
+        ILogger<PasswordResetService> logger,
+        ILoginThrottle loginThrottle)
     {
         _context = context;
         _emailSender = emailSender;
         _configuration = configuration;
         _sessions = sessions;
         _logger = logger;
+        _loginThrottle = loginThrottle;
     }
 
     private int ExpiryMinutes =>
@@ -128,10 +129,9 @@ public class PasswordResetService : IPasswordResetService
 
     public async Task ConfirmResetAsync(ConfirmPasswordResetRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < MinPasswordLength)
-        {
-            throw new InvalidOperationException($"New password must be at least {MinPasswordLength} characters");
-        }
+        // The rules that need no account (length, common passwords) come first, so
+        // a password that can never be accepted does not use up a code attempt
+        PasswordPolicy.EnsureAcceptable(request.NewPassword);
 
         var now = DateTime.UtcNow;
         PasswordResetToken? reset;
@@ -189,11 +189,16 @@ public class PasswordResetService : IPasswordResetService
             throw new InvalidOperationException(InvalidMessage);
         }
 
+        // Now the rules that depend on whose account it is (their name, their
+        // email). The link or code is not used up, so they can pick again.
+        PasswordPolicy.EnsureAcceptable(request.NewPassword, PasswordContext.For(user));
+
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
         // A reset means the old password may be in someone else's hands: end
         // every token issued so far, on every device
         user.TokenVersion++;
         user.UpdatedAt = now;
+        TemporaryPassword.Clear(user);
         reset.UsedAt = now;
 
         var others = await _context.PasswordResetTokens
@@ -206,6 +211,8 @@ public class PasswordResetService : IPasswordResetService
 
         await _context.SaveChangesAsync();
         _sessions.Evict(user.Id);
+        // Failed logins against the old password should not delay the new one
+        _loginThrottle.ForgetLoginFailures(user.Email);
         _logger.LogInformation("Password reset completed for user {UserId}", user.Id);
     }
 

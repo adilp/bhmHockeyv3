@@ -82,6 +82,7 @@ Only manually bump `version` (e.g., `1.0.4` → `1.0.5`) in TWO places when the 
 ### Environment Variables
 - The API does NOT use dotenv `.env` files — local config lives in `appsettings.Development.json`; production env vars are declared in `.do/app.yaml` and set in the DigitalOcean console
 - `apps/mobile/.env` - `EXPO_PUBLIC_API_URL` for local dev (gitignored, see `apps/mobile/.env.example`)
+- Login limits, the client-address header and temporary-password lifetime are the `LoginSecurity` section of `apps/api/BHMHockey.Api/appsettings.json` (override with `LoginSecurity__<Name>`); keys and defaults are listed in `apps/api/CLAUDE.md`
 - Never commit secrets
 
 ### Type Consistency

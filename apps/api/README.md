@@ -250,6 +250,7 @@ See `.do/app.yaml` (repo root) for the production environment variable declarati
 ### Optional
 - `Expo__AccessToken` - For push notifications (add in Phase 1 Week 8)
 - `Cors__AllowedOrigins` - Frontend URLs (comma-separated)
+- `LoginSecurity__*` - Login attempt limits, client address header and temporary password lifetime. Defaults ship in `appsettings.json`; the keys are listed in `apps/api/CLAUDE.md`
 
 ## Troubleshooting
 

@@ -1,7 +1,9 @@
 using BHMHockey.Api.Models.DTOs;
+using BHMHockey.Api.Security;
 using BHMHockey.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using System.Security.Claims;
 
 namespace BHMHockey.Api.Controllers;
@@ -38,6 +40,7 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("register")]
+    [EnableRateLimiting(LoginSecurityExtensions.AuthEndpointsPolicy)]
     public async Task<ActionResult<AuthResponse>> Register([FromBody] RegisterRequest request)
     {
         try
@@ -52,6 +55,8 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("login")]
+    [EnableRateLimiting(LoginSecurityExtensions.AuthEndpointsPolicy)]
+    [ThrottleLogin]
     public async Task<ActionResult<AuthResponse>> Login([FromBody] LoginRequest request)
     {
         try
@@ -222,6 +227,7 @@ public class AuthController : ControllerBase
     /// Does not reveal if email exists (security).
     /// </summary>
     [HttpPost("forgot-password")]
+    [EnableRateLimiting(LoginSecurityExtensions.AuthEndpointsPolicy)]
     public async Task<ActionResult<ForgotPasswordResponse>> ForgotPassword([FromBody] ForgotPasswordRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Email))

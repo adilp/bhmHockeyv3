@@ -57,6 +57,8 @@ public class AppDbContext : DbContext
             entity.Property(e => e.LastName).IsRequired().HasMaxLength(100);
             entity.Property(e => e.Role).HasMaxLength(50).HasDefaultValue("Player");
             entity.Property(e => e.TokenVersion).HasDefaultValue(0);
+            // A database default, so rows written by an older build still insert
+            entity.Property(e => e.MustChangePassword).HasDefaultValue(false);
 
             // Store Positions as JSONB for multi-position support
             if (isInMemory)

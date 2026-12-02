@@ -1,5 +1,10 @@
+using System.Text.Json.Serialization;
+
 namespace BHMHockey.Api.Models.DTOs;
 
+// The attribute lets a UserDto-typed property (AuthResponse.User) carry an
+// AccountUserDto's extra field when that is what it holds. No type tag is written.
+[JsonDerivedType(typeof(AccountUserDto))]
 public record UserDto(
     Guid Id,
     string Email,
@@ -16,6 +21,24 @@ public record UserDto(
     bool IsGhostPlayer = false,              // True if this is a placeholder account
     string? DLeagueTeam = null               // Only set for D-League/Bronze players
 );
+
+/// <summary>
+/// A user's own account, as returned by login and GET /users/me: everything in
+/// <see cref="UserDto"/> plus fields that are nobody else's business. Kept as a
+/// separate type so UserDto - which also describes OTHER players in rosters -
+/// does not change shape, and so nobody's roster entry says whether they are
+/// on a temporary password.
+/// </summary>
+public record AccountUserDto : UserDto
+{
+    public AccountUserDto(UserDto user, bool mustChangePassword) : base(user)
+    {
+        MustChangePassword = mustChangePassword;
+    }
+
+    /// <summary>True while the password is an admin-issued temporary one. Older app versions ignore it.</summary>
+    public bool MustChangePassword { get; init; }
+}
 
 public record UpdateUserProfileRequest(
     string? FirstName,

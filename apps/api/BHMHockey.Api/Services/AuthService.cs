@@ -1,6 +1,7 @@
 using BHMHockey.Api.Data;
 using BHMHockey.Api.Models.DTOs;
 using BHMHockey.Api.Models.Entities;
+using BHMHockey.Api.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using System.Globalization;
@@ -19,23 +20,32 @@ public class AuthService : IAuthService
     private readonly INotificationService _notificationService;
     private readonly IAccountSessionService _sessions;
     private readonly ILogger<AuthService> _logger;
+    private readonly ILoginThrottle _loginThrottle;
+    private readonly TimeProvider _clock;
 
     public AuthService(
         AppDbContext context,
         IConfiguration configuration,
         INotificationService notificationService,
         IAccountSessionService sessions,
-        ILogger<AuthService> logger)
+        ILogger<AuthService> logger,
+        ILoginThrottle loginThrottle,
+        TimeProvider clock)
     {
         _context = context;
         _configuration = configuration;
         _notificationService = notificationService;
         _sessions = sessions;
         _logger = logger;
+        _loginThrottle = loginThrottle;
+        _clock = clock;
     }
 
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request)
     {
+        // Sign-up rules: a usable email (trimmed), a name, an acceptable password
+        request = SignUpValidator.Validate(request);
+
         // Check if user already exists (including deactivated accounts)
         var existingUser = await _context.Users.FirstOrDefaultAsync(u => u.Email == request.Email);
         if (existingUser != null)
@@ -76,7 +86,17 @@ public class AuthService : IAuthService
         var user = await _context.Users
             .FirstOrDefaultAsync(u => u.Email == request.Email);
 
-        if (user == null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
+        // Sign-up stores the email trimmed, so stray spaces around what was typed
+        // (keyboards add them) must not stop it being found. Exact match wins.
+        var trimmedEmail = request.Email?.Trim();
+        if (user == null && trimmedEmail != request.Email)
+        {
+            user = await _context.Users.FirstOrDefaultAsync(u => u.Email == trimmedEmail);
+        }
+
+        // One answer, after the same amount of work, for an unknown email, a guest
+        // player, and a wrong password - see PasswordVerifier
+        if (!PasswordVerifier.Matches(request.Password, user))
         {
             throw new UnauthorizedAccessException("Invalid email or password");
         }
@@ -86,10 +106,16 @@ public class AuthService : IAuthService
             throw new UnauthorizedAccessException("This account has been deleted");
         }
 
+        // Only someone holding the temporary password gets this far
+        if (TemporaryPassword.IsExpired(user, _clock.GetUtcNow().UtcDateTime))
+        {
+            throw new UnauthorizedAccessException(TemporaryPassword.ExpiredMessage);
+        }
+
         var token = GenerateJwtToken(user);
         var refreshToken = GenerateRefreshToken();
 
-        var userDto = MapToUserDto(user);
+        var userDto = new AccountUserDto(MapToUserDto(user), user.MustChangePassword);
         return new AuthResponse(token, refreshToken, userDto);
     }
 
@@ -173,21 +199,26 @@ public class AuthService : IAuthService
         }
 
         // Generate a random temporary password
-        var temporaryPassword = GenerateTemporaryPassword();
+        var temporaryPassword = TemporaryPassword.Generate();
+        var temporaryLifetime = LoginSecurityOptions.TemporaryPasswordLifetime(_configuration);
 
         // Hash and save. Whoever was signed in with the old password is signed out.
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(temporaryPassword);
         user.TokenVersion++;
         user.UpdatedAt = DateTime.UtcNow;
+        TemporaryPassword.MarkIssued(user, _clock.GetUtcNow().UtcDateTime, temporaryLifetime);
 
         await _context.SaveChangesAsync();
         _sessions.Evict(user.Id);
+
+        // Failed attempts against the old password should not delay the new one
+        _loginThrottle.ForgetLoginFailures(user.Email);
 
         return new AdminPasswordResetResponse(
             user.Id,
             user.Email,
             temporaryPassword,
-            "Password reset successful. Please share this temporary password with the user securely."
+            TemporaryPassword.IssuedMessage(temporaryLifetime)
         );
     }
 
@@ -224,17 +255,22 @@ public class AuthService : IAuthService
             throw new InvalidOperationException("User not found");
         }
 
+        // Slow down guessing of the current password (a 429, never a 401)
+        var attempt = _loginThrottle.BeginCurrentPasswordCheck(userId);
+        if (!attempt.Allowed)
+        {
+            throw new TooManyAttemptsException(attempt.RetryAfter);
+        }
+
         // Verify current password
-        if (!BCrypt.Net.BCrypt.Verify(request.CurrentPassword, user.PasswordHash))
+        if (!PasswordVerifier.Matches(request.CurrentPassword, user))
         {
             throw new InvalidOperationException("Current password is incorrect");
         }
+        _loginThrottle.CurrentPasswordVerified(userId);
 
         // Validate new password
-        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 6)
-        {
-            throw new InvalidOperationException("New password must be at least 6 characters");
-        }
+        PasswordPolicy.EnsureAcceptable(request.NewPassword, PasswordContext.For(user, request.CurrentPassword));
 
         // Hash and save new password. Bumping the token version ends every
         // token issued so far, on every device, including the one making this
@@ -242,6 +278,7 @@ public class AuthService : IAuthService
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
         user.TokenVersion++;
         user.UpdatedAt = DateTime.UtcNow;
+        TemporaryPassword.Clear(user);
 
         await _context.SaveChangesAsync();
         _sessions.Evict(user.Id);
@@ -339,18 +376,6 @@ public class AuthService : IAuthService
             .FirstOrDefaultAsync();
 
         return user ?? "Player";
-    }
-
-    private static string GenerateTemporaryPassword()
-    {
-        // Generate a readable temporary password: 3 words + 2 digits
-        var words = new[] { "hockey", "skate", "puck", "stick", "goal", "ice", "rink", "team", "pass", "shot" };
-        var random = new Random();
-        var word1 = words[random.Next(words.Length)];
-        var word2 = words[random.Next(words.Length)];
-        var digits = random.Next(10, 99);
-
-        return $"{char.ToUpper(word1[0])}{word1[1..]}{char.ToUpper(word2[0])}{word2[1..]}{digits}";
     }
 
     private string GenerateJwtToken(User user)

@@ -347,4 +347,38 @@ describe('authStore', () => {
       expect(useAuthStore.getState().user).toEqual(newUser);
     });
   });
+
+  // An admin reset leaves the account on a temporary password; the server says
+  // so with mustChangePassword on login and on GET /users/me, and the app's
+  // Change Password gate reads it from this store
+  describe('mustChangePassword', () => {
+    const flaggedUser = { ...mockUser, mustChangePassword: true };
+
+    it('is kept from the login response', async () => {
+      mockLogin.mockResolvedValue({ ...mockAuthResponse, user: flaggedUser });
+
+      await useAuthStore.getState().login({ email: 'test@example.com', password: 'not-a-real-one' });
+
+      expect(useAuthStore.getState().user?.mustChangePassword).toBe(true);
+    });
+
+    it('comes back on the next launch, so restarting the app does not get around it', async () => {
+      mockGetToken.mockResolvedValue('jwt-token');
+      mockGetCurrentUser.mockResolvedValue(flaggedUser);
+
+      await useAuthStore.getState().checkAuth();
+
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      expect(useAuthStore.getState().user?.mustChangePassword).toBe(true);
+    });
+
+    it('is absent for a server that does not send it', async () => {
+      mockGetToken.mockResolvedValue('jwt-token');
+      mockGetCurrentUser.mockResolvedValue(mockUser);
+
+      await useAuthStore.getState().checkAuth();
+
+      expect(useAuthStore.getState().user?.mustChangePassword).toBeUndefined();
+    });
+  });
 });

@@ -2,7 +2,9 @@ using System.Text.RegularExpressions;
 using BHMHockey.Api.Data;
 using BHMHockey.Api.Models.DTOs;
 using BHMHockey.Api.Models.Entities;
+using BHMHockey.Api.Security;
 using BHMHockey.Api.Services;
+using BHMHockey.Api.Tests.Security;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -21,6 +23,7 @@ public class PasswordResetServiceTests : IDisposable
     private readonly AppDbContext _context;
     private readonly FakeEmailSender _email = new();
     private readonly Mock<IAccountSessionService> _mockSessions = new();
+    private readonly LoginThrottle _throttle = TestSecurity.NewThrottle();
     private readonly PasswordResetService _sut;
 
     public PasswordResetServiceTests()
@@ -38,7 +41,7 @@ public class PasswordResetServiceTests : IDisposable
             })
             .Build();
 
-        _sut = new PasswordResetService(_context, _email, config, _mockSessions.Object, NullLogger<PasswordResetService>.Instance);
+        _sut = new PasswordResetService(_context, _email, config, _mockSessions.Object, NullLogger<PasswordResetService>.Instance, _throttle);
     }
 
     public void Dispose() => _context.Dispose();
@@ -294,7 +297,7 @@ public class PasswordResetServiceTests : IDisposable
         var (token, _) = await RequestFor(user.Email);
 
         var shortOne = async () => await _sut.ConfirmResetAsync(new ConfirmPasswordResetRequest("12345", Token: token));
-        await shortOne.Should().ThrowAsync<InvalidOperationException>().WithMessage("*at least 6*");
+        await shortOne.Should().ThrowAsync<InvalidOperationException>().WithMessage("*at least 8*");
 
         // the player can fix their typo and still use the same email
         await _sut.ConfirmResetAsync(new ConfirmPasswordResetRequest("long-enough", Token: token));
