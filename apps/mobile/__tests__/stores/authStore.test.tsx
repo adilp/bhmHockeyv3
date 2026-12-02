@@ -67,6 +67,7 @@ describe('authStore', () => {
       user: null,
       isLoading: true,
       isAuthenticated: false,
+      isServerUnreachable: false,
     });
   });
 
@@ -181,15 +182,84 @@ describe('authStore', () => {
       expect(useAuthStore.getState().isLoading).toBe(false);
     });
 
-    it('with invalid token clears storage and sets unauthenticated', async () => {
+    // The API client rejects with a plain ApiError: { message, statusCode }.
+    // A request that never got an answer (no signal, timeout) arrives as 500.
+    const rejectedByServer = { message: 'Unauthorized', statusCode: 401 };
+    const noAnswer = { message: 'Network Error', statusCode: 500 };
+
+    it('with a token the server rejects clears storage and sets unauthenticated', async () => {
       mockGetToken.mockResolvedValue('invalid-token');
-      mockGetCurrentUser.mockRejectedValue(new Error('Unauthorized'));
+      mockGetCurrentUser.mockRejectedValue(rejectedByServer);
 
       await useAuthStore.getState().checkAuth();
 
       expect(mockRemoveToken).toHaveBeenCalled();
       expect(useAuthStore.getState().isAuthenticated).toBe(false);
       expect(useAuthStore.getState().user).toBeNull();
+      expect(useAuthStore.getState().isServerUnreachable).toBe(false);
+    });
+
+    it.each([
+      ['no answer from the server', noAnswer],
+      ['a server error', { message: 'Bad Gateway', statusCode: 502 }],
+      ['a thrown Error', new Error('timeout of 30000ms exceeded')],
+    ])('keeps the saved login when the check fails with %s', async (_label, failure) => {
+      mockGetToken.mockResolvedValue('valid-token');
+      mockGetCurrentUser.mockRejectedValue(failure);
+
+      await useAuthStore.getState().checkAuth();
+
+      // This is the "random logout" regression: the token must survive.
+      expect(mockRemoveToken).not.toHaveBeenCalled();
+      expect(useAuthStore.getState().isServerUnreachable).toBe(true);
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+      expect(useAuthStore.getState().isLoading).toBe(false);
+    });
+
+    it('signs back in on a later check once the server answers', async () => {
+      mockGetToken.mockResolvedValue('valid-token');
+      mockGetCurrentUser.mockRejectedValueOnce(noAnswer);
+      await useAuthStore.getState().checkAuth();
+      expect(useAuthStore.getState().isServerUnreachable).toBe(true);
+
+      mockGetCurrentUser.mockResolvedValueOnce(mockUser);
+      await useAuthStore.getState().checkAuth({ quiet: true });
+
+      expect(mockRemoveToken).not.toHaveBeenCalled();
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      expect(useAuthStore.getState().user).toEqual(mockUser);
+      expect(useAuthStore.getState().isServerUnreachable).toBe(false);
+    });
+
+    it('a quiet check does not bring the loading spinner back', async () => {
+      useAuthStore.setState({ isLoading: false, isServerUnreachable: true });
+      let rejectUser: (reason: unknown) => void;
+      mockGetToken.mockResolvedValue('valid-token');
+      mockGetCurrentUser.mockReturnValue(
+        new Promise((_resolve, reject) => {
+          rejectUser = reject;
+        })
+      );
+
+      const checkPromise = useAuthStore.getState().checkAuth({ quiet: true });
+      expect(useAuthStore.getState().isLoading).toBe(false);
+
+      rejectUser!(noAnswer);
+      await checkPromise;
+      expect(useAuthStore.getState().isLoading).toBe(false);
+      expect(useAuthStore.getState().isServerUnreachable).toBe(true);
+    });
+
+    it('a quiet check that the server rejects ends the session', async () => {
+      useAuthStore.setState({ isLoading: false, isServerUnreachable: true });
+      mockGetToken.mockResolvedValue('revoked-token');
+      mockGetCurrentUser.mockRejectedValue(rejectedByServer);
+
+      await useAuthStore.getState().checkAuth({ quiet: true });
+
+      expect(mockRemoveToken).toHaveBeenCalled();
+      expect(useAuthStore.getState().isServerUnreachable).toBe(false);
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
     });
 
     it('sets isLoading to true during check', async () => {
@@ -208,6 +278,19 @@ describe('authStore', () => {
       await checkPromise;
 
       expect(useAuthStore.getState().isLoading).toBe(false);
+    });
+  });
+
+  describe('forgetSession', () => {
+    it('drops the saved login without calling the server', async () => {
+      useAuthStore.setState({ isLoading: false, isServerUnreachable: true });
+
+      await useAuthStore.getState().forgetSession();
+
+      expect(mockRemoveToken).toHaveBeenCalled();
+      expect(mockLogout).not.toHaveBeenCalled();
+      expect(useAuthStore.getState().isServerUnreachable).toBe(false);
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
     });
   });
 
