@@ -39,11 +39,17 @@ dotnet run --project BHMHockey.Api             # Run API directly
 - Always use `OrganizationAdminService.IsUserAdminAsync()` for admin checks
 - Never check `Organization.CreatorId` directly - use the admin service
 - Event management: creator owns standalone events, org admins own org events
+- Creating an event under an organization requires being an admin of that (active) organization - otherwise 403. `Visibility` must be one of the three valid values on create, and on update when it changes - otherwise 400
+
+### Who Sees Contact Details
+- `GET /events/{id}/registrations` returns the same keys to everyone, but only a caller who can manage the event (`CanUserManageEventAsync`) gets other people's email, phone, Venmo handle, role, payment fields and waiver flag. For anyone else those are blank (`""` / `null` / `false`) on every row but their own. Never drop the keys - installed apps and the AMP Vision script read this response
+- Tournament emails: the admins list and team member lists fill `userEmail` per viewer (own row in full; tournament admins get a masked form, or the full address of a team member who accepted; everyone else `""`). Team player search matches names by substring and email only as a complete address, and returns emails masked (`EmailMask.Mask`)
+- "Spots Available" reminders (`NotFullGameReminderService`) go only to subscribers of the game's organization with notifications on. A game with no organization sends none
 
 ### Role-Based Access Control
 - Roles are read from the JWT claim (`ClaimTypes.Role`) set at login time
 - Valid roles: `"Player"`, `"Organizer"`, `"Admin"`
-- Only Organizer/Admin can create events and organizations
+- Only Organizer/Admin can create events and organizations (an event under an organization also needs org-admin rights - see Authorization)
 - Only Admin can access admin panel endpoints (`/auth/admin/*`)
 - If a role is changed, the user must re-login for it to take effect
 

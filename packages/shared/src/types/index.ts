@@ -361,15 +361,21 @@ export interface EventDto {
 }
 
 // EventRegistrationDto - API response for registration with user details
+// GET /events/{id}/registrations fills every field only for a viewer who can manage the
+// event. For anyone else (anonymous included) the keys are all still present, but on
+// OTHER people's rows these come back blank: user.email and user.role are "" and
+// user.phoneNumber, user.venmoHandle, paymentStatus, paymentMarkedAt, paymentVerifiedAt
+// and paymentDeadlineAt are null; hasNotAcceptedWaiver is false. A viewer's own row is
+// complete. To pay the organizer use EventDto.creatorVenmoHandle, never a roster row.
 export interface EventRegistrationDto {
   id: string;
   eventId: string;
-  user: User;
+  user: User;                    // email/role "" and phone/venmo null on other people's rows unless you manage the event
   status: RegistrationStatus;
   registeredAt: string;
   // Position tracking
   registeredPosition?: Position;
-  // Payment fields (Phase 4)
+  // Payment fields (Phase 4) - null on other people's rows unless you manage the event
   paymentStatus?: PaymentStatus;
   paymentMarkedAt?: string;
   paymentVerifiedAt?: string;
@@ -380,9 +386,10 @@ export interface EventRegistrationDto {
   // Waitlist fields (Phase 5)
   waitlistPosition?: number;     // Position in waitlist (1 = first, null = not waitlisted)
   promotedAt?: string;           // When user was promoted from waitlist (ISO date string)
-  paymentDeadlineAt?: string;    // Deadline to pay after promotion (ISO date string)
+  paymentDeadlineAt?: string;    // Deadline to pay after promotion (ISO date string); null on other people's rows unless you manage the event
   isWaitlisted: boolean;         // True if Status == "Waitlisted"
-  // True ONLY when: org event + active waiver + real user (not ghost) + no current acceptance
+  // True ONLY when: org event + active waiver + real user (not ghost) + no current acceptance.
+  // Always false on other people's rows unless you manage the event.
   hasNotAcceptedWaiver?: boolean;
 }
 
@@ -1050,6 +1057,9 @@ export interface TournamentTeamMemberDto {
   userId: string;
   userFirstName: string;
   userLastName: string;
+  // Always present, filled in per viewer: your own row has your address; a tournament
+  // admin gets the address of members who accepted and a masked form ("j•••@example.com")
+  // for pending/declined invitations; everyone else gets "". Display only - never a key.
   userEmail: string;
   role: TournamentTeamMemberRole;
   status: TournamentTeamMemberStatus;
@@ -1089,6 +1099,8 @@ export interface UserSearchResultDto {
   id: string;
   firstName: string;
   lastName: string;
+  // Tournament team search returns this masked ("j•••@example.com"): enough to tell two
+  // people with the same name apart. Use `id` to act on a result, never the email.
   email: string;
   positions?: Record<string, string>;  // position -> skill level (e.g., "goalie" -> "Silver")
 }
