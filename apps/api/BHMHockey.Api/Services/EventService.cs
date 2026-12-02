@@ -132,6 +132,7 @@ public class EventService : IEventService
         }
 
         ValidateSkillLevels(request.SkillLevels);
+        RequestLimits.ValidateNewEvent(request, DateTime.UtcNow); // sizes and ranges only
 
         // Default duration to 60 minutes if not provided
         var duration = request.Duration ?? 60;
@@ -549,6 +550,8 @@ public class EventService : IEventService
         // Check if user can manage this event
         if (!await CanUserManageEventAsync(evt, userId)) return null;
 
+        RequestLimits.ValidateEventUpdate(request, evt, DateTime.UtcNow); // sizes and ranges only, and only of fields that changed
+
         if (request.Name != null) evt.Name = request.Name;
         if (request.Description != null) evt.Description = request.Description;
         if (request.EventDate.HasValue)
@@ -648,6 +651,12 @@ public class EventService : IEventService
     /// <summary>The refusal given when someone is put on a game that <see cref="HasEnded"/>.</summary>
     public const string GameOverMessage = "This game has already been played";
 
+    /// <summary>The refusal a player gets when signing up for a cancelled game.</summary>
+    public const string EventCancelledMessage = "This event has been cancelled";
+
+    /// <summary>The refusal a deactivated account gets when signing up (same words as login).</summary>
+    public const string AccountDeactivatedMessage = "This account has been deleted";
+
     public async Task<RegistrationResultDto> RegisterAsync(Guid eventId, Guid userId, string? position = null)
     {
         var evt = await _context.Events
@@ -658,6 +667,29 @@ public class EventService : IEventService
         if (evt == null)
         {
             throw new InvalidOperationException("Event not found");
+        }
+
+        // A player may only sign up for a game they are allowed to see: the same rule
+        // GetByIdAsync applies (CanUserSeeEventAsync). A game they cannot see answers
+        // exactly like one that does not exist. Organizer-driven paths (add-player,
+        // auto-roster, move-to-roster, guests) do not come through here.
+        var registrantSubscribedOrgIds = evt.OrganizationId.HasValue
+            ? await _context.OrganizationSubscriptions
+                .Where(s => s.UserId == userId && s.OrganizationId == evt.OrganizationId.Value)
+                .Select(s => s.OrganizationId)
+                .ToListAsync()
+            : new List<Guid>();
+        if (!await CanUserSeeEventAsync(evt, userId, registrantSubscribedOrgIds))
+        {
+            _logger.LogWarning("Registration blocked for event {EventId}: user {UserId} is not allowed to see it", eventId, userId);
+            throw new InvalidOperationException("Event not found");
+        }
+
+        // A cancelled game takes no sign-ups
+        if (evt.Status == "Cancelled")
+        {
+            _logger.LogWarning("Registration blocked for event {EventId}: the event has been cancelled", eventId);
+            throw new InvalidOperationException(EventCancelledMessage);
         }
 
         // Drafts are not open for signups yet. Organizers place players directly
@@ -688,6 +720,13 @@ public class EventService : IEventService
         if (user == null)
         {
             throw new InvalidOperationException("User not found");
+        }
+
+        // A deactivated (deleted) account cannot sign up, even while its token still works
+        if (!user.IsActive)
+        {
+            _logger.LogWarning("Registration blocked for event {EventId}: account {UserId} is deactivated", eventId, userId);
+            throw new InvalidOperationException(AccountDeactivatedMessage);
         }
 
         // Determine the position to register with
@@ -1207,6 +1246,12 @@ public class EventService : IEventService
         var registrations = await _context.EventRegistrations
             .Where(r => r.EventId == eventId && r.Status == "Registered")
             .ToListAsync();
+
+        RequestLimits.ValidateRosterOrder(items, registrations);
+        if (slotPositionLabels != null)
+        {
+            RequestLimits.ValidateSlotPositionLabels(slotPositionLabels, (await _context.Events.FindAsync(eventId))?.SlotPositionLabels);
+        }
 
         // Update each registration
         foreach (var item in items)
@@ -2257,6 +2302,9 @@ public class EventService : IEventService
     /// <summary>
     /// Search for users that can be added to an event's waitlist (organizer only).
     /// Returns users matching the query by first name or last name, excluding those already registered.
+    /// An email matches only when the query is the complete address, and every email in the
+    /// result is masked (<see cref="EmailMasker"/>): any organizer can reach this search, so it
+    /// must not hand out other users' addresses.
     /// </summary>
     public async Task<List<UserSearchResultDto>> SearchUsersForEventAsync(Guid eventId, Guid organizerId, string query)
     {
@@ -2281,12 +2329,16 @@ public class EventService : IEventService
         // Exclude ghost players - they are placeholders for non-app users - and
         // deleted accounts, which can't log in and must not land on a roster
         var queryLower = query.ToLower();
+        // Names match by fragment; an email only as the whole address (case-insensitive),
+        // so the search cannot be used to walk through addresses a piece at a time
+        var emailQuery = query.Trim().ToLower();
         var users = await _context.Users
             .Where(u =>
                 !u.IsGhostPlayer &&
                 u.IsActive &&
                 (u.FirstName.ToLower().Contains(queryLower) ||
-                 u.LastName.ToLower().Contains(queryLower)) &&
+                 u.LastName.ToLower().Contains(queryLower) ||
+                 u.Email.ToLower() == emailQuery) &&
                 !registeredUserIds.Contains(u.Id))
             .OrderBy(u => u.LastName)
             .ThenBy(u => u.FirstName)
@@ -2301,7 +2353,8 @@ public class EventService : IEventService
             })
             .ToListAsync();
 
-        return users;
+        // Same DTO shape; the address itself never leaves the server
+        return users.Select(u => u with { Email = EmailMasker.MaskEmail(u.Email) }).ToList();
     }
 
     /// <summary>
@@ -2493,6 +2546,8 @@ public class EventService : IEventService
             throw new UnauthorizedAccessException("You don't have permission to manage this event");
         }
 
+        RequestLimits.ValidateGuestName(firstName, lastName);
+
         // Validate position and skill level
         var registeredPosition = NormalizePosition(position);
         var normalizedPositionKey = position.ToLowerInvariant();
@@ -2636,6 +2691,8 @@ public class EventService : IEventService
                 throw new InvalidOperationException("The roster is full for skaters. Free up a skater spot before switching this guest from Goalie to Skater.");
             }
         }
+
+        RequestLimits.ValidateGuestName(firstName, lastName, ghostUser); // a name sent back unchanged is not checked
 
         // Update ghost user fields; rebuild Positions to a single-entry dict (mirrors creation)
         ghostUser.FirstName = firstName;

@@ -528,8 +528,10 @@ public class GameResultService : IGameResultService
 
         bool Hidden(GamePlayerLine l) => l.User != null && l.User.HideGameStats;
 
+        // A star who hid their stats keeps the name, team, position and rank (as on their
+        // goals), but none of the numbers the hide switch covers
         var stars = result.PlayerLines.Where(l => l.Star.HasValue && (GameResultSettings.HiddenPlayersKeepNamesInRecap || !Hidden(l)))
-            .OrderBy(l => l.Star).Select(LineOf).ToList();
+            .OrderBy(l => l.Star).Select(l => Hidden(l) ? NameOnlyLineOf(l) : LineOf(l)).ToList();
         List<GamePlayerLineDto> Side(string team) => result.PlayerLines
             .Where(l => l.Team == team && !Hidden(l))
             .OrderBy(l => l.Position == "Goalie" ? 1 : 0)
@@ -560,6 +562,14 @@ public class GameResultService : IGameResultService
     private static GamePlayerLineDto LineOf(GamePlayerLine l) => new(
         RefOf(l), l.Team, l.Position, l.Goals, l.Assists, l.Points, l.Star, l.GoalsAgainst, l.Saves,
         ReadJson<Dictionary<string, GameEstimateDto>>(l.EstimatesJson));
+
+    /// <summary>
+    /// The same line with every stat left out: who, which team, which position and
+    /// which star. Goals, assists, points, goals against, saves and the estimates are
+    /// null, which every reader already treats as "not known".
+    /// </summary>
+    private static GamePlayerLineDto NameOnlyLineOf(GamePlayerLine l) => new(
+        RefOf(l), l.Team, l.Position, null, null, null, l.Star, null, null, null);
 
     private static T? ReadJson<T>(string? json) where T : class
     {

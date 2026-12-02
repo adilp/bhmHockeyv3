@@ -163,18 +163,26 @@ public class PasswordResetService : IPasswordResetService
                 throw new InvalidOperationException(InvalidMessage);
             }
 
+            // Every guess first takes one of the request's attempts, in a single
+            // conditional UPDATE whose affected-row count is the answer. Requests sent
+            // in parallel therefore cannot all read "attempts remaining" and each get a
+            // guess: the database hands out at most MaxCodeAttempts, and a guess that
+            // did not get one is refused before its code is even looked at.
+            if (!await TryClaimCodeAttemptAsync(reset, now))
+            {
+                _logger.LogWarning(
+                    "Password reset code refused for user {UserId}: no attempts left on this request",
+                    reset.UserId);
+                throw new InvalidOperationException(InvalidMessage);
+            }
+
             if (!CodeMatches(reset, request.Code.Trim()))
             {
-                reset.FailedAttempts++;
-                if (reset.FailedAttempts >= MaxCodeAttempts)
-                {
-                    reset.InvalidatedAt = now;
-                }
-                await _context.SaveChangesAsync();
+                var attempts = await CloseCodeIfExhaustedAsync(reset, now);
 
                 _logger.LogWarning(
                     "Wrong password reset code for user {UserId} (attempt {Attempt} of {Max})",
-                    reset.UserId, reset.FailedAttempts, MaxCodeAttempts);
+                    reset.UserId, attempts, MaxCodeAttempts);
                 throw new InvalidOperationException(InvalidMessage);
             }
         }
@@ -214,6 +222,64 @@ public class PasswordResetService : IPasswordResetService
         // Failed logins against the old password should not delay the new one
         _loginThrottle.ForgetLoginFailures(user.Email);
         _logger.LogInformation("Password reset completed for user {UserId}", user.Id);
+    }
+
+    /// <summary>
+    /// Takes one code attempt for this request, atomically. On PostgreSQL this is one
+    /// statement - UPDATE ... SET FailedAttempts = FailedAttempts + 1 WHERE the row is
+    /// still live AND FailedAttempts is under the limit - so the count and the check
+    /// cannot be separated by another request: the row lock serializes the guesses and
+    /// exactly MaxCodeAttempts of them ever see one row affected. Returns false when no
+    /// attempt was left (or the request stopped being live in the meantime).
+    ///
+    /// The EF in-memory provider (unit tests) has no ExecuteUpdate; there the same rule
+    /// is applied to the stored row as it is NOW, not as it was read earlier. Virtual
+    /// so a test can stand in for "other requests got there first".
+    /// </summary>
+    protected virtual async Task<bool> TryClaimCodeAttemptAsync(PasswordResetToken reset, DateTime now)
+    {
+        if (_context.Database.IsRelational())
+        {
+            var claimed = await _context.PasswordResetTokens
+                .Where(t => t.Id == reset.Id
+                    && t.UsedAt == null && t.InvalidatedAt == null && t.ExpiresAt > now
+                    && t.FailedAttempts < MaxCodeAttempts)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.FailedAttempts, t => t.FailedAttempts + 1));
+            return claimed == 1;
+        }
+
+        var stored = await _context.PasswordResetTokens.AsNoTracking().FirstOrDefaultAsync(t => t.Id == reset.Id);
+        if (stored == null || !IsLive(stored, now))
+        {
+            return false;
+        }
+        reset.FailedAttempts = stored.FailedAttempts + 1;
+        await _context.SaveChangesAsync();
+        return true;
+    }
+
+    /// <summary>
+    /// After a wrong guess: once the attempts are used up the request is closed for
+    /// good (InvalidatedAt), as before. Also conditional, so it is safe to run from
+    /// several requests at once. Returns the attempts used so far, for the log.
+    /// </summary>
+    private async Task<int> CloseCodeIfExhaustedAsync(PasswordResetToken reset, DateTime now)
+    {
+        if (_context.Database.IsRelational())
+        {
+            await _context.PasswordResetTokens
+                .Where(t => t.Id == reset.Id && t.InvalidatedAt == null && t.FailedAttempts >= MaxCodeAttempts)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.InvalidatedAt, (DateTime?)now));
+            return await _context.PasswordResetTokens.AsNoTracking()
+                .Where(t => t.Id == reset.Id).Select(t => t.FailedAttempts).FirstOrDefaultAsync();
+        }
+
+        if (reset.FailedAttempts >= MaxCodeAttempts && reset.InvalidatedAt == null)
+        {
+            reset.InvalidatedAt = now;
+            await _context.SaveChangesAsync();
+        }
+        return reset.FailedAttempts;
     }
 
     private static bool IsLive(PasswordResetToken reset, DateTime now) =>

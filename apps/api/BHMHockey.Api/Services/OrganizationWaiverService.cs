@@ -109,6 +109,8 @@ public class OrganizationWaiverService : IOrganizationWaiverService
             return MapToDto(latest);
         }
 
+        RequestLimits.ValidateWaiverText(trimmed); // only a new text; re-saving the current one returned above
+
         // Immutable versioning: always a NEW row, never an update
         var waiver = new OrganizationWaiver
         {
@@ -255,6 +257,10 @@ public class OrganizationWaiverService : IOrganizationWaiverService
             if (AsUtcDate(request.MinorDateOfBirth!.Value) >= DateTime.UtcNow.Date)
             {
                 Reject("Minor's date of birth must be in the past.");
+            }
+            if (AsUtcDate(request.MinorDateOfBirth!.Value) < RequestLimits.EarliestDateOfBirth)
+            {
+                Reject($"Minor's date of birth must not be before {RequestLimits.EarliestDateOfBirth.Year}.");
             }
         }
 

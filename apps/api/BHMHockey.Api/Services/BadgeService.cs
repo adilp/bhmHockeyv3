@@ -200,6 +200,7 @@ public class BadgeService : IBadgeService
         {
             throw new InvalidOperationException("Code, name and icon name are required");
         }
+        RequestLimits.ValidateBadgeType(code, name, description, iconName, request.Category, request.SortPriority);
 
         if (await _context.BadgeTypes.AnyAsync(bt => bt.Code == code))
         {
@@ -235,6 +236,7 @@ public class BadgeService : IBadgeService
         await RequireAdminAsync(organizationId, requesterId, "award badges");
 
         var code = (request.BadgeCode ?? string.Empty).Trim().ToUpperInvariant();
+        RequestLimits.ValidateBadgeAward(code, request.Occasion);
         var badgeType = await _context.BadgeTypes.FirstOrDefaultAsync(bt => bt.Code == code)
             ?? throw new InvalidOperationException($"No badge type with code '{code}'");
 
