@@ -47,7 +47,8 @@ public class TournamentCaptainManagementTests : IDisposable
             _context,
             _mockTournamentService.Object,
             _mockTournamentTeamService.Object,
-            _mockNotificationService.Object);
+            _mockNotificationService.Object,
+            new TournamentAuthorizationService(_context));
     }
 
     public void Dispose()
