@@ -1,29 +1,19 @@
 import { Stack } from 'expo-router';
 import { colors } from '../../theme';
 
+// The root stack already draws this route's header (title and back button), so
+// this stack must not draw a second one underneath it.
 export default function AdminLayout() {
   return (
     <Stack
       screenOptions={{
-        headerStyle: {
-          backgroundColor: colors.bg.dark,
-        },
-        headerTintColor: colors.text.primary,
-        headerTitleStyle: {
-          fontWeight: '600',
-        },
+        headerShown: false,
         contentStyle: {
           backgroundColor: colors.bg.darkest,
         },
       }}
     >
-      <Stack.Screen
-        name="index"
-        options={{
-          title: 'Admin',
-          headerShown: true,
-        }}
-      />
+      <Stack.Screen name="index" />
     </Stack>
   );
 }
