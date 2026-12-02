@@ -11,10 +11,12 @@ namespace BHMHockey.Api.Controllers;
 public class AuthController : ControllerBase
 {
     private readonly IAuthService _authService;
+    private readonly ILogger<AuthController> _logger;
 
-    public AuthController(IAuthService authService)
+    public AuthController(IAuthService authService, ILogger<AuthController> logger)
     {
         _authService = authService;
+        _logger = logger;
     }
 
     private Guid GetCurrentUserId()
@@ -78,8 +80,44 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
+    /// Sign out the device making the request: ends the one token it presented
+    /// and clears the account's push token. Other devices stay signed in.
+    /// </summary>
+    /// <remarks>
+    /// Every app version calls this with its bearer token and no body, just
+    /// before deleting the token locally, and ignores the answer.
+    /// </remarks>
+    [HttpPost("logout")]
+    [Authorize]
+    public async Task<IActionResult> Logout()
+    {
+        Guid userId;
+        try
+        {
+            userId = GetCurrentUserId();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _logger.LogWarning("Logout refused: {Message}", ex.Message);
+            return Unauthorized(new { message = ex.Message });
+        }
+
+        var tokenId = User.FindFirst(SessionClaims.TokenId)?.Value;
+
+        DateTime? expiresAtUtc = null;
+        if (long.TryParse(User.FindFirst("exp")?.Value, out var expUnixSeconds))
+        {
+            expiresAtUtc = DateTimeOffset.FromUnixTimeSeconds(expUnixSeconds).UtcDateTime;
+        }
+
+        await _authService.LogoutAsync(userId, tokenId, expiresAtUtc);
+        return NoContent();
+    }
+
+    /// <summary>
     /// Admin-only endpoint to reset a user's password.
     /// Generates a temporary password that must be shared with the user securely.
+    /// Signs the user out of every device.
     /// </summary>
     /// <param name="userId">The user ID to reset password for</param>
     /// <returns>The temporary password to share with the user</returns>
@@ -144,8 +182,18 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
-    /// Change password for the currently authenticated user.
+    /// Change password for the currently authenticated user. Every token issued
+    /// before the change stops working, on every device; the response carries a
+    /// fresh token so the device that made the change can stay signed in.
     /// </summary>
+    /// <remarks>
+    /// The declared return type stays the untyped ActionResult: the installed
+    /// apps' contract pins it, and "token" is an addition they ignore.
+    ///
+    /// A wrong current password is a 400, never a 401. The app treats any 401
+    /// as "this session is dead" and signs the user out, and a typo must not
+    /// do that.
+    /// </remarks>
     [HttpPost("change-password")]
     [Authorize]
     public async Task<ActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
@@ -153,15 +201,18 @@ public class AuthController : ControllerBase
         try
         {
             var userId = GetCurrentUserId();
-            await _authService.ChangePasswordAsync(userId, request);
-            return Ok(new { message = "Password changed successfully" });
+            var token = await _authService.ChangePasswordAsync(userId, request);
+            return Ok(new ChangePasswordResponse("Password changed successfully", token));
         }
         catch (UnauthorizedAccessException ex)
         {
+            // Only reachable when the token names no user, i.e. a token problem
+            _logger.LogWarning("Change password refused: {Message}", ex.Message);
             return Unauthorized(new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {
+            _logger.LogWarning("Change password failed: {Message}", ex.Message);
             return BadRequest(new { message = ex.Message });
         }
     }

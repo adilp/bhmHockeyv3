@@ -92,9 +92,26 @@ This is more flexible if you later add a static frontend site (DO can route `/ap
 |-----|------|-------|-------|
 | `DATABASE_URL` | App Var | `${db.DATABASE_URL}` | Auto-populated from managed DB |
 | `Jwt__Secret` | Secret | `<your-32-char-secret>` | Generate with `openssl rand -base64 32` |
-| `Jwt__Issuer` | Variable | `https://${APP_DOMAIN}` | Uses your app's domain |
-| `Jwt__Audience` | Variable | `https://${APP_DOMAIN}` | Uses your app's domain |
+| `Jwt__Issuer` | Variable | `bhmhockey-api` | Production's value. **Never change it on a live app** (see below) |
+| `Jwt__Audience` | Variable | `bhmhockey-app` | Production's value. **Never change it on a live app** (see below) |
+| `Jwt__ExpiryMinutes` | Variable | `525600` | Login token lifetime: 1 year. Optional; `appsettings.json` defaults to the same |
 | `Expo__AccessToken` | Secret | `<your-expo-token>` | From expo.dev dashboard |
+
+> **The console is the source of truth for the running app.** `.do/app.yaml` is
+> only applied when someone runs `doctl apps update --spec`, so the two can
+> drift; keep the yaml matching what the console says.
+>
+> **`Jwt__Issuer`, `Jwt__Audience` and `Jwt__Secret` are baked into every login
+> token.** Changing any of them invalidates every token already issued: every
+> user is signed out at once. Installed apps cannot refresh a token, so each
+> person has to log in again.
+>
+> **`Jwt__ExpiryMinutes`** must be a whole number of minutes from 1 to 5256000;
+> anything else stops the API at startup with a message naming the setting.
+> There is no refresh flow, so a short value logs everyone out on a timer.
+> The API logs the lifetime in effect at startup
+> (`Login tokens issued from now on last 525600 minutes (365.0 days)`) - check
+> the deploy log after changing it. It only affects tokens issued afterwards.
 
 ### Option 2: Via doctl CLI
 
@@ -165,8 +182,9 @@ grep -r '\[Route\(' apps/api/BHMHockey.Api/Controllers/
 |----------|-------------|---------|
 | `DATABASE_URL` | PostgreSQL connection string | `postgresql://user:pass@host:25060/db?sslmode=require` |
 | `Jwt__Secret` | JWT signing key (min 32 chars) | `your-super-secret-jwt-key-at-least-32-characters` |
-| `Jwt__Issuer` | JWT issuer | `https://your-app.ondigitalocean.app` |
-| `Jwt__Audience` | JWT audience | `https://your-app.ondigitalocean.app` |
+| `Jwt__Issuer` | JWT issuer (changing it signs every user out) | `bhmhockey-api` |
+| `Jwt__Audience` | JWT audience (changing it signs every user out) | `bhmhockey-app` |
+| `Jwt__ExpiryMinutes` | Login token lifetime in minutes (optional, default 1 year) | `525600` |
 | `ASPNETCORE_ENVIRONMENT` | Runtime environment | `Production` |
 | `Expo__AccessToken` | Expo push notifications (optional) | `your-expo-access-token` |
 | `Cors__AllowedOrigins` | Allowed CORS origins | `https://your-app.ondigitalocean.app` |

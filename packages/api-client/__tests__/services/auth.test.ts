@@ -294,4 +294,55 @@ describe('authService', () => {
       });
     });
   });
+
+  // Changing the password ends every earlier token on the server, including
+  // the one saved on this device. The response carries the replacement.
+  describe('changePassword', () => {
+    const request = { currentPassword: 'old-password', newPassword: 'new-password' };
+
+    it('calls the change-password endpoint with both passwords', async () => {
+      mockPost.mockResolvedValueOnce({ data: { message: 'Password changed successfully', token: 'fresh-token' } });
+
+      await authService.changePassword(request);
+
+      expect(mockPost).toHaveBeenCalledWith('/auth/change-password', request);
+    });
+
+    it('saves the returned token so this device stays signed in', async () => {
+      mockPost.mockResolvedValueOnce({ data: { message: 'Password changed successfully', token: 'fresh-token' } });
+
+      await authService.changePassword(request);
+
+      expect(mockSetItem).toHaveBeenCalledWith('@bhmhockey:authToken', 'fresh-token');
+      expect(mockRemoveItem).not.toHaveBeenCalled();
+    });
+
+    it('leaves the saved token alone when the server returns none', async () => {
+      // A server from before this change answers with the message only
+      mockPost.mockResolvedValueOnce({ data: { message: 'Password changed successfully' } });
+
+      await authService.changePassword(request);
+
+      expect(mockSetItem).not.toHaveBeenCalled();
+      expect(mockRemoveItem).not.toHaveBeenCalled();
+    });
+
+    it.each([[''], [null], [42]])('ignores a token that is not a usable string (%p)', async (token) => {
+      mockPost.mockResolvedValueOnce({ data: { message: 'Password changed successfully', token } });
+
+      await authService.changePassword(request);
+
+      expect(mockSetItem).not.toHaveBeenCalled();
+    });
+
+    it('touches nothing and rejects when the server refuses (wrong current password)', async () => {
+      const refusal = { message: 'Current password is incorrect', statusCode: 400 };
+      mockPost.mockRejectedValueOnce(refusal);
+
+      await expect(authService.changePassword(request)).rejects.toEqual(refusal);
+
+      expect(mockSetItem).not.toHaveBeenCalled();
+      expect(mockRemoveItem).not.toHaveBeenCalled();
+    });
+  });
 });

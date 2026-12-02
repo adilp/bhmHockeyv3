@@ -987,9 +987,11 @@ public class TournamentsController : ControllerBase
             var matches = await _bracketGenerationService.GenerateBracketAsync(id, userId);
             return Ok(matches);
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException ex)
         {
-            return Unauthorized();
+            // "Not a tournament admin" is a permission failure: 403. A 401 would
+            // tell the app its session is dead and sign the user out.
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {
@@ -1011,9 +1013,11 @@ public class TournamentsController : ControllerBase
             await _bracketGenerationService.ClearBracketAsync(id, userId);
             return NoContent();
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException ex)
         {
-            return Unauthorized();
+            // "Not a tournament admin" is a permission failure: 403. A 401 would
+            // tell the app its session is dead and sign the user out.
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {

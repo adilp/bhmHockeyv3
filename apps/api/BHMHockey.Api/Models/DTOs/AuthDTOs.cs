@@ -58,6 +58,14 @@ public record ChangePasswordRequest(
     string NewPassword
 );
 
+// Token is a fresh login token for the device that made the change. Changing a
+// password ends every earlier token, this device's included; an app that reads
+// Token stays signed in, an older app that ignores it is sent to the login screen.
+public record ChangePasswordResponse(
+    string Message,
+    string Token
+);
+
 public record ForgotPasswordRequest(
     string Email
 );

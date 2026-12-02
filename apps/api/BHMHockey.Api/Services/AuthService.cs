@@ -3,6 +3,7 @@ using BHMHockey.Api.Models.DTOs;
 using BHMHockey.Api.Models.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
@@ -16,12 +17,21 @@ public class AuthService : IAuthService
     private readonly AppDbContext _context;
     private readonly IConfiguration _configuration;
     private readonly INotificationService _notificationService;
+    private readonly IAccountSessionService _sessions;
+    private readonly ILogger<AuthService> _logger;
 
-    public AuthService(AppDbContext context, IConfiguration configuration, INotificationService notificationService)
+    public AuthService(
+        AppDbContext context,
+        IConfiguration configuration,
+        INotificationService notificationService,
+        IAccountSessionService sessions,
+        ILogger<AuthService> logger)
     {
         _context = context;
         _configuration = configuration;
         _notificationService = notificationService;
+        _sessions = sessions;
+        _logger = logger;
     }
 
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request)
@@ -90,12 +100,63 @@ public class AuthService : IAuthService
         return Task.FromException<AuthResponse>(new NotImplementedException("Refresh token functionality will be implemented in next iteration"));
     }
 
-    public async Task<bool> LogoutAsync(Guid userId)
+    public async Task LogoutAsync(Guid userId, string? tokenId, DateTime? tokenExpiresAtUtc)
     {
-        // Simplified logout for Phase 1
-        // In production, invalidate refresh tokens
-        return await Task.FromResult(true);
+        var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == userId);
+        if (user == null)
+        {
+            _logger.LogWarning("Logout for user {UserId} who no longer exists", userId);
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+
+        // End this one token. The account's other devices hold tokens with
+        // other ids and stay signed in.
+        if (string.IsNullOrEmpty(tokenId) || tokenId.Length > MaxTokenIdLength)
+        {
+            // Every token this API has issued carries an id, so this is not
+            // expected; without one there is nothing to end individually.
+            _logger.LogWarning("Logout for user {UserId} with a token that has no usable id; it was not revoked", userId);
+        }
+        else if (!await _context.RevokedTokens.AnyAsync(r => r.Jti == tokenId))
+        {
+            _context.RevokedTokens.Add(new RevokedToken
+            {
+                Jti = tokenId,
+                UserId = userId,
+                // Kept until the token would have expired anyway, then purged
+                ExpiresAt = tokenExpiresAtUtc ?? now.AddMinutes(JwtSettings.MaxExpiryMinutes),
+                RevokedAt = now
+            });
+        }
+
+        // Stop this account's notifications reaching the device that just
+        // signed out. There is one push token per account, so this also
+        // silences any other device the account is signed in on until that
+        // device next registers its token (it does so when the app starts).
+        if (user.PushToken != null)
+        {
+            user.PushToken = null;
+            user.UpdatedAt = now;
+        }
+
+        try
+        {
+            await _context.SaveChangesAsync();
+        }
+        catch (DbUpdateException) when (tokenId != null && IsAlreadyRevoked(tokenId))
+        {
+            // Two logouts of the same token raced; the other one did the work
+        }
+
+        _sessions.Evict(userId);
     }
+
+    private const int MaxTokenIdLength = 64;
+
+    private bool IsAlreadyRevoked(string tokenId) =>
+        _context.RevokedTokens.AsNoTracking().Any(r => r.Jti == tokenId);
 
     public async Task<AdminPasswordResetResponse> AdminResetPasswordAsync(Guid userId)
     {
@@ -114,11 +175,13 @@ public class AuthService : IAuthService
         // Generate a random temporary password
         var temporaryPassword = GenerateTemporaryPassword();
 
-        // Hash and save
+        // Hash and save. Whoever was signed in with the old password is signed out.
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(temporaryPassword);
+        user.TokenVersion++;
         user.UpdatedAt = DateTime.UtcNow;
 
         await _context.SaveChangesAsync();
+        _sessions.Evict(user.Id);
 
         return new AdminPasswordResetResponse(
             user.Id,
@@ -152,7 +215,7 @@ public class AuthService : IAuthService
         return users;
     }
 
-    public async Task ChangePasswordAsync(Guid userId, ChangePasswordRequest request)
+    public async Task<string> ChangePasswordAsync(Guid userId, ChangePasswordRequest request)
     {
         var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == userId);
 
@@ -173,11 +236,17 @@ public class AuthService : IAuthService
             throw new InvalidOperationException("New password must be at least 6 characters");
         }
 
-        // Hash and save new password
+        // Hash and save new password. Bumping the token version ends every
+        // token issued so far, on every device, including the one making this
+        // request - which is why a fresh token is handed back for it.
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+        user.TokenVersion++;
         user.UpdatedAt = DateTime.UtcNow;
 
         await _context.SaveChangesAsync();
+        _sessions.Evict(user.Id);
+
+        return GenerateJwtToken(user);
     }
 
     public async Task<ForgotPasswordResponse> ForgotPasswordAsync(ForgotPasswordRequest request)
@@ -249,6 +318,10 @@ public class AuthService : IAuthService
 
         await _context.SaveChangesAsync();
 
+        // The role is read from the account on every request, so the user's
+        // existing tokens pick this up on their next request - no new login.
+        _sessions.Evict(user.Id);
+
         return new AdminUpdateRoleResponse(
             user.Id,
             user.Email,
@@ -290,14 +363,19 @@ public class AuthService : IAuthService
         }
         var issuer = _configuration["Jwt:Issuer"];
         var audience = _configuration["Jwt:Audience"];
-        var expiryMinutes = int.Parse(_configuration["Jwt:ExpiryMinutes"] ?? "60");
+        var expiryMinutes = JwtSettings.GetExpiryMinutes(_configuration);
 
         var claims = new[]
         {
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new Claim(JwtRegisteredClaimNames.Email, user.Email),
+            // Informational only: requests are authorized against the account's
+            // current role, not this copy of it
             new Claim(ClaimTypes.Role, user.Role),
-            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+            // Identifies this one token, so logging out can end it alone
+            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            // Must still match the account's TokenVersion when the token is used
+            new Claim(SessionClaims.TokenVersion, user.TokenVersion.ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer32)
         };
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret));

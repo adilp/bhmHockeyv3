@@ -34,17 +34,20 @@ public class PasswordResetService : IPasswordResetService
     private readonly AppDbContext _context;
     private readonly IEmailSender _emailSender;
     private readonly IConfiguration _configuration;
+    private readonly IAccountSessionService _sessions;
     private readonly ILogger<PasswordResetService> _logger;
 
     public PasswordResetService(
         AppDbContext context,
         IEmailSender emailSender,
         IConfiguration configuration,
+        IAccountSessionService sessions,
         ILogger<PasswordResetService> logger)
     {
         _context = context;
         _emailSender = emailSender;
         _configuration = configuration;
+        _sessions = sessions;
         _logger = logger;
     }
 
@@ -187,6 +190,9 @@ public class PasswordResetService : IPasswordResetService
         }
 
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+        // A reset means the old password may be in someone else's hands: end
+        // every token issued so far, on every device
+        user.TokenVersion++;
         user.UpdatedAt = now;
         reset.UsedAt = now;
 
@@ -199,6 +205,7 @@ public class PasswordResetService : IPasswordResetService
         }
 
         await _context.SaveChangesAsync();
+        _sessions.Evict(user.Id);
         _logger.LogInformation("Password reset completed for user {UserId}", user.Id);
     }
 

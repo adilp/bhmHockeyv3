@@ -7,6 +7,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Xunit;
 
 namespace BHMHockey.Api.Tests.Services;
@@ -19,6 +20,7 @@ public class PasswordResetServiceTests : IDisposable
 {
     private readonly AppDbContext _context;
     private readonly FakeEmailSender _email = new();
+    private readonly Mock<IAccountSessionService> _mockSessions = new();
     private readonly PasswordResetService _sut;
 
     public PasswordResetServiceTests()
@@ -36,7 +38,7 @@ public class PasswordResetServiceTests : IDisposable
             })
             .Build();
 
-        _sut = new PasswordResetService(_context, _email, config, NullLogger<PasswordResetService>.Instance);
+        _sut = new PasswordResetService(_context, _email, config, _mockSessions.Object, NullLogger<PasswordResetService>.Instance);
     }
 
     public void Dispose() => _context.Dispose();
@@ -176,6 +178,32 @@ public class PasswordResetServiceTests : IDisposable
     #endregion
 
     #region Confirm
+
+    [Fact]
+    public async Task ConfirmResetAsync_SignsTheAccountOutEverywhere()
+    {
+        var user = await CreateUser();
+        var (token, _) = await RequestFor(user.Email);
+
+        await _sut.ConfirmResetAsync(new ConfirmPasswordResetRequest("BrandNew1!", Token: token));
+
+        // Every token issued before the reset carries version 0 and is now refused
+        (await _context.Users.SingleAsync(u => u.Id == user.Id)).TokenVersion.Should().Be(1);
+        _mockSessions.Verify(s => s.Evict(user.Id), Times.Once);
+    }
+
+    [Fact]
+    public async Task ConfirmResetAsync_WithAWrongCode_SignsNobodyOut()
+    {
+        var user = await CreateUser();
+        await RequestFor(user.Email);
+
+        var act = () => _sut.ConfirmResetAsync(new ConfirmPasswordResetRequest("BrandNew1!", Email: user.Email, Code: "000000x"));
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        (await _context.Users.SingleAsync(u => u.Id == user.Id)).TokenVersion.Should().Be(0);
+        _mockSessions.Verify(s => s.Evict(It.IsAny<Guid>()), Times.Never);
+    }
 
     [Fact]
     public async Task ConfirmResetAsync_WithLinkToken_ResetsPassword()

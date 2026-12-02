@@ -815,6 +815,30 @@ namespace BHMHockey.Api.Migrations
                     b.ToTable("PasswordResetTokens");
                 });
 
+            modelBuilder.Entity("BHMHockey.Api.Models.Entities.RevokedToken", b =>
+                {
+                    b.Property<string>("Jti")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Jti");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("RevokedTokens");
+                });
+
             modelBuilder.Entity("BHMHockey.Api.Models.Entities.Tournament", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1435,6 +1459,11 @@ namespace BHMHockey.Api.Migrations
                         .HasColumnType("character varying(50)")
                         .HasDefaultValue("Player");
 
+                    b.Property<int>("TokenVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1793,6 +1822,17 @@ namespace BHMHockey.Api.Migrations
                 });
 
             modelBuilder.Entity("BHMHockey.Api.Models.Entities.PasswordResetToken", b =>
+                {
+                    b.HasOne("BHMHockey.Api.Models.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("BHMHockey.Api.Models.Entities.RevokedToken", b =>
                 {
                     b.HasOne("BHMHockey.Api.Models.Entities.User", "User")
                         .WithMany()

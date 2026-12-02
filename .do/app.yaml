@@ -70,19 +70,37 @@ services:
         value: ${bhmhockey.DATABASE_URL}
 
       # JWT Configuration
+      #
+      # NOTE: production does not read this file on deploy. The live values are
+      # the ones set in the DigitalOcean console; this spec only takes effect if
+      # it is applied by hand (doctl apps update). Keep the two in step.
+      #
       # Generate secret: openssl rand -base64 32
       - key: Jwt__Secret
         scope: RUN_TIME
         type: SECRET
         value: REPLACE_IN_DO_CONSOLE_WITH_SECURE_32_CHAR_SECRET
+      # Issuer and audience are stamped into every login token and checked on
+      # every request. These are the values production uses. Changing either
+      # one invalidates every token already issued: every user is signed out
+      # at once, and no installed app version can recover without a new login.
       - key: Jwt__Issuer
         scope: RUN_TIME
-        value: https://${APP_DOMAIN}
+        value: bhmhockey-api
       - key: Jwt__Audience
         scope: RUN_TIME
-        value: https://${APP_DOMAIN}
+        value: bhmhockey-app
+      # How long a login token lasts: 525600 minutes = 1 year. There is no
+      # refresh flow, so when a token expires the user is sent to the login
+      # screen; a short value would do that to everyone on a timer. Must be a
+      # whole number of minutes from 1 to 5256000 or the API refuses to start.
+      # When unset, appsettings.json supplies the same 525600. The API logs the
+      # value in effect at startup ("Login tokens issued from now on last ...").
+      # Tokens can be ended early without waiting for this: a password change
+      # or reset, account deletion and logout all do it.
       - key: Jwt__ExpiryMinutes
-        value: "10080"  # 7 days
+        scope: RUN_TIME
+        value: "525600"  # 1 year
 
       # SMTP (AWS SES) for password reset emails
       # Non-secret values are safe to commit; the credentials are not.

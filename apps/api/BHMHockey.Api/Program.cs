@@ -99,6 +99,10 @@ if (string.IsNullOrEmpty(jwtSecret))
     }
 }
 
+// Login token lifetime. Read here so a bad value stops the app at startup with a
+// clear message instead of issuing tokens that are already expired.
+var jwtExpiryMinutes = JwtSettings.GetExpiryMinutes(builder.Configuration);
+
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -113,6 +117,14 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             IssuerSigningKey = new SymmetricSecurityKey(
                 Encoding.UTF8.GetBytes(jwtSecret))
         };
+
+        // A valid signature only proves who the caller was when the token was
+        // issued. On every request, ask the account what is true now: still
+        // active, token not ended by a password change or logout, current role.
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = SessionTokenValidation.OnTokenValidated
+        };
     });
 
 builder.Services.AddAuthorization();
@@ -123,6 +135,11 @@ builder.Services.AddHttpClient("ExpoPush", client =>
     client.DefaultRequestHeaders.Add("Accept", "application/json");
     client.DefaultRequestHeaders.Add("Accept-Encoding", "gzip, deflate");
 });
+
+// Session revocation: per-user account state, cached in memory (single instance)
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<AccountSessionCache>();
+builder.Services.AddScoped<IAccountSessionService, AccountSessionService>();
 
 // Register application services
 builder.Services.AddScoped<IAuthService, AuthService>();
@@ -184,13 +201,22 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+// Not a secret, and worth seeing: confirms which Jwt__ExpiryMinutes actually took effect
+app.Logger.LogInformation("Login tokens issued from now on last {JwtLifetime}", JwtSettings.Describe(jwtExpiryMinutes));
+Console.WriteLine($"🔑 Login tokens issued from now on last {JwtSettings.Describe(jwtExpiryMinutes)}");
+
 // Apply migrations automatically on startup (for App Platform)
+// (Skipped for a non-relational provider, i.e. the in-memory database the pipeline tests run on)
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
 
-    try
+    if (!db.Database.IsRelational())
+    {
+        logger.LogInformation("Skipping migrations: the database provider is not relational");
+    }
+    else try
     {
         logger.LogInformation("🔄 Starting database migration...");
         Console.WriteLine("🔄 Starting database migration...");
@@ -244,6 +270,8 @@ using (var scope = app.Services.CreateScope())
 
 app.UseHttpsRedirection();
 app.UseCors("AllowExpoApp");
+// If the account lookup behind the session check fails, answer 503 - never 401
+app.UseSessionCheckFailureAs503();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -370,3 +398,5 @@ static string ConvertDatabaseUrl(string databaseUrl)
     return connectionStringBuilder.ToString();
 }
 
+// Lets the pipeline tests host the real app (WebApplicationFactory<Program>)
+public partial class Program { }
