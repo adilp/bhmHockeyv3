@@ -48,3 +48,15 @@ public static class TestSecurity
         return mock.Object;
     }
 }
+
+/// <summary>
+/// For test classes that compare running times. xUnit runs test classes side by
+/// side, and a neighbour hashing passwords at the wrong moment makes one timed
+/// sample slow for reasons that have nothing to do with the code under test.
+/// Classes in this collection run one at a time, apart from every other class.
+/// </summary>
+[Xunit.CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class TimingSensitiveCollection
+{
+    public const string Name = "Timing-sensitive";
+}
