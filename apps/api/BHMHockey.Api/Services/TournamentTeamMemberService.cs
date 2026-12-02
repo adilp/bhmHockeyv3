@@ -468,7 +468,7 @@ public class TournamentTeamMemberService : ITournamentTeamMemberService
                 Id = u.Id,
                 FirstName = u.FirstName,
                 LastName = u.LastName,
-                Email = EmailMask.Mask(u.Email)
+                Email = EmailMasker.MaskEmail(u.Email)
             })
             .ToList();
     }
@@ -498,7 +498,7 @@ public class TournamentTeamMemberService : ITournamentTeamMemberService
         }
         else if (viewerIsTournamentAdmin)
         {
-            email = member.Status == "Accepted" ? member.User.Email : EmailMask.Mask(member.User.Email);
+            email = member.Status == "Accepted" ? member.User.Email : EmailMasker.MaskEmail(member.User.Email);
         }
         else
         {

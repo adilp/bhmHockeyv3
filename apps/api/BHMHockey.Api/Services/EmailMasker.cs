@@ -3,13 +3,11 @@ using System.Globalization;
 namespace BHMHockey.Api.Services;
 
 /// <summary>
-/// Masks an email address for lists where one user looks up another (the
-/// organizer's add-player search). Enough of the address stays to tell two
-/// people with the same name apart - the first character and the domain - and
-/// no more: "jane.doe@gmail.com" reads "j•••@gmail.com".
-///
-/// Kept in a file of its own, with no dependencies, so the tournament player
-/// search can share it (or be merged with its own copy) afterwards.
+/// Masks an email address wherever one user looks up another: the organizer's
+/// add-player search, the tournament player search, and the tournament admin and
+/// team member lists. Enough of the address stays to tell two people with the
+/// same name apart - the first character and the domain - and no more:
+/// "jane.doe@gmail.com" reads "j•••@gmail.com".
 /// </summary>
 public static class EmailMasker
 {

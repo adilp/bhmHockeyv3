@@ -56,7 +56,7 @@ public class TournamentAdminService : ITournamentAdminService
         }
         else if (viewerIsTournamentAdmin)
         {
-            email = EmailMask.Mask(admin.User.Email);
+            email = EmailMasker.MaskEmail(admin.User.Email);
         }
         else
         {

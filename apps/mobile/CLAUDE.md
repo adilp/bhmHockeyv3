@@ -75,6 +75,11 @@ catch (error) {
 - `utils/passwordReset.ts` holds `MIN_PASSWORD_LENGTH` (8, matching the API) and `PASSWORD_HINT`; use them instead of typing the number into a screen. The API has more rules (common passwords, passwords built from the user's name) and its message must be shown as-is
 - `User.mustChangePassword` (login response and `GET /users/me`) means the account is on an admin-issued temporary password. `utils/passwordChangeGate.ts` decides the routing; the guard in `app/_layout.tsx` keeps the user on Change Password until the flag clears
 
+### Sessions and 401
+- Any 401 makes the API client delete the saved login and send the user to the login screen (`onAuthError` in `app/_layout.tsx`). The exception is a 401 for a request that was sent with a token that has since been replaced - that one is ignored (`packages/api-client/src/client.ts`)
+- Changing the password signs the account out on every other device. The server returns a fresh token, `authService.changePassword` saves it, and this device stays signed in. Go through `useAuthStore().changePassword`
+- Logging out calls `POST /auth/logout`, which ends that token on the server and clears the account's push token
+
 ### Theme Usage
 ```typescript
 import { colors, spacing, radius } from '../../theme';
