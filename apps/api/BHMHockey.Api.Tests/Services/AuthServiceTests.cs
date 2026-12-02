@@ -2,6 +2,7 @@ using BHMHockey.Api.Data;
 using BHMHockey.Api.Models.DTOs;
 using BHMHockey.Api.Models.Entities;
 using BHMHockey.Api.Services;
+using BHMHockey.Api.Tests.Security;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -39,7 +40,7 @@ public class AuthServiceTests : IDisposable
         _mockConfig.Setup(c => c["Jwt:ExpiryMinutes"]).Returns("60");
 
         _mockNotificationService = new Mock<INotificationService>();
-        _sut = new AuthService(_context, _mockConfig.Object, _mockNotificationService.Object);
+        _sut = new AuthService(_context, _mockConfig.Object, _mockNotificationService.Object, TestSecurity.NewThrottle(), TimeProvider.System);
     }
 
     public void Dispose()
@@ -53,7 +54,7 @@ public class AuthServiceTests : IDisposable
     public async Task RegisterAsync_WithValidData_CreatesUserAndReturnsToken()
     {
         // Arrange
-        var request = new RegisterRequest("test@example.com", "Password1!", "John", "Doe", null, null, null);
+        var request = new RegisterRequest("test@example.com", "Blue-Line-Pass-7", "John", "Doe", null, null, null);
 
         // Act
         var result = await _sut.RegisterAsync(request);
@@ -70,7 +71,7 @@ public class AuthServiceTests : IDisposable
     public async Task RegisterAsync_WithDuplicateEmail_ThrowsInvalidOperationException()
     {
         // Arrange
-        var request = new RegisterRequest("dupe@example.com", "Password1!", "John", "Doe", null, null, null);
+        var request = new RegisterRequest("dupe@example.com", "Blue-Line-Pass-7", "John", "Doe", null, null, null);
         await _sut.RegisterAsync(request);
 
         // Act
@@ -85,7 +86,7 @@ public class AuthServiceTests : IDisposable
     public async Task RegisterAsync_HashesPassword_NeverStoresPlaintext()
     {
         // Arrange
-        var plainPassword = "Password1!";
+        var plainPassword = "Blue-Line-Pass-7";
         var request = new RegisterRequest("hash@example.com", plainPassword, "John", "Doe", null, null, null);
 
         // Act
@@ -101,8 +102,8 @@ public class AuthServiceTests : IDisposable
     public async Task RegisterAsync_GeneratesUniqueRefreshToken()
     {
         // Arrange
-        var request1 = new RegisterRequest("user1@example.com", "Password1!", "User", "One", null, null, null);
-        var request2 = new RegisterRequest("user2@example.com", "Password1!", "User", "Two", null, null, null);
+        var request1 = new RegisterRequest("user1@example.com", "Blue-Line-Pass-7", "User", "One", null, null, null);
+        var request2 = new RegisterRequest("user2@example.com", "Blue-Line-Pass-7", "User", "Two", null, null, null);
 
         // Act
         var result1 = await _sut.RegisterAsync(request1);
@@ -118,7 +119,7 @@ public class AuthServiceTests : IDisposable
     public async Task RegisterAsync_SetsUserRoleToPlayer()
     {
         // Arrange
-        var request = new RegisterRequest("role@example.com", "Password1!", "John", "Doe", null, null, null);
+        var request = new RegisterRequest("role@example.com", "Blue-Line-Pass-7", "John", "Doe", null, null, null);
 
         // Act
         var result = await _sut.RegisterAsync(request);
@@ -131,7 +132,7 @@ public class AuthServiceTests : IDisposable
     public async Task RegisterAsync_CreatesActiveUser()
     {
         // Arrange
-        var request = new RegisterRequest("active@example.com", "Password1!", "John", "Doe", null, null, null);
+        var request = new RegisterRequest("active@example.com", "Blue-Line-Pass-7", "John", "Doe", null, null, null);
 
         // Act
         await _sut.RegisterAsync(request);
@@ -145,7 +146,7 @@ public class AuthServiceTests : IDisposable
     public async Task RegisterAsync_WithPhoneNumber_StoresPhoneNumber()
     {
         // Arrange
-        var request = new RegisterRequest("phone@example.com", "Password1!", "John", "Doe", "1234567890", null, null);
+        var request = new RegisterRequest("phone@example.com", "Blue-Line-Pass-7", "John", "Doe", "1234567890", null, null);
 
         // Act
         var result = await _sut.RegisterAsync(request);
@@ -162,8 +163,8 @@ public class AuthServiceTests : IDisposable
     public async Task LoginAsync_WithValidCredentials_ReturnsAuthResponse()
     {
         // Arrange
-        await _sut.RegisterAsync(new RegisterRequest("login@example.com", "Password1!", "John", "Doe", null, null, null));
-        var loginRequest = new LoginRequest("login@example.com", "Password1!");
+        await _sut.RegisterAsync(new RegisterRequest("login@example.com", "Blue-Line-Pass-7", "John", "Doe", null, null, null));
+        var loginRequest = new LoginRequest("login@example.com", "Blue-Line-Pass-7");
 
         // Act
         var result = await _sut.LoginAsync(loginRequest);
@@ -178,7 +179,7 @@ public class AuthServiceTests : IDisposable
     public async Task LoginAsync_WithWrongPassword_ThrowsUnauthorizedException()
     {
         // Arrange
-        await _sut.RegisterAsync(new RegisterRequest("wrong@example.com", "Password1!", "John", "Doe", null, null, null));
+        await _sut.RegisterAsync(new RegisterRequest("wrong@example.com", "Blue-Line-Pass-7", "John", "Doe", null, null, null));
 
         // Act
         var act = () => _sut.LoginAsync(new LoginRequest("wrong@example.com", "WrongPassword!"));
@@ -191,7 +192,7 @@ public class AuthServiceTests : IDisposable
     public async Task LoginAsync_WithNonExistentEmail_ThrowsUnauthorizedException()
     {
         // Act
-        var act = () => _sut.LoginAsync(new LoginRequest("nonexistent@example.com", "Password1!"));
+        var act = () => _sut.LoginAsync(new LoginRequest("nonexistent@example.com", "Blue-Line-Pass-7"));
 
         // Assert
         await act.Should().ThrowAsync<UnauthorizedAccessException>();
@@ -201,13 +202,13 @@ public class AuthServiceTests : IDisposable
     public async Task LoginAsync_WithInactiveAccount_ThrowsUnauthorizedException()
     {
         // Arrange
-        await _sut.RegisterAsync(new RegisterRequest("inactive@example.com", "Password1!", "John", "Doe", null, null, null));
+        await _sut.RegisterAsync(new RegisterRequest("inactive@example.com", "Blue-Line-Pass-7", "John", "Doe", null, null, null));
         var user = await _context.Users.FirstAsync(u => u.Email == "inactive@example.com");
         user.IsActive = false;
         await _context.SaveChangesAsync();
 
         // Act
-        var act = () => _sut.LoginAsync(new LoginRequest("inactive@example.com", "Password1!"));
+        var act = () => _sut.LoginAsync(new LoginRequest("inactive@example.com", "Blue-Line-Pass-7"));
 
         // Assert
         await act.Should().ThrowAsync<UnauthorizedAccessException>()
@@ -222,7 +223,7 @@ public class AuthServiceTests : IDisposable
     public async Task GenerateJwtToken_ContainsRequiredClaims()
     {
         // Arrange
-        var request = new RegisterRequest("claims@example.com", "Password1!", "John", "Doe", null, null, null);
+        var request = new RegisterRequest("claims@example.com", "Blue-Line-Pass-7", "John", "Doe", null, null, null);
 
         // Act
         var result = await _sut.RegisterAsync(request);
@@ -239,7 +240,7 @@ public class AuthServiceTests : IDisposable
     public async Task GenerateJwtToken_HasCorrectExpiry()
     {
         // Arrange
-        var request = new RegisterRequest("expiry@example.com", "Password1!", "John", "Doe", null, null, null);
+        var request = new RegisterRequest("expiry@example.com", "Blue-Line-Pass-7", "John", "Doe", null, null, null);
 
         // Act
         var result = await _sut.RegisterAsync(request);
@@ -258,8 +259,8 @@ public class AuthServiceTests : IDisposable
         // Arrange
         var mockConfigNoSecret = new Mock<IConfiguration>();
         mockConfigNoSecret.Setup(c => c["Jwt:Secret"]).Returns((string?)null);
-        var serviceNoSecret = new AuthService(_context, mockConfigNoSecret.Object, _mockNotificationService.Object);
-        var request = new RegisterRequest("nosecret@example.com", "Password1!", "John", "Doe", null, null, null);
+        var serviceNoSecret = new AuthService(_context, mockConfigNoSecret.Object, _mockNotificationService.Object, TestSecurity.NewThrottle(), TimeProvider.System);
+        var request = new RegisterRequest("nosecret@example.com", "Blue-Line-Pass-7", "John", "Doe", null, null, null);
 
         // Add user to database first (registration will fail at token generation)
         _context.Users.Add(new User
@@ -273,7 +274,7 @@ public class AuthServiceTests : IDisposable
         await _context.SaveChangesAsync();
 
         // Act
-        var act = () => serviceNoSecret.RegisterAsync(new RegisterRequest("nosecret2@example.com", "Password1!", "Test", "User", null, null, null));
+        var act = () => serviceNoSecret.RegisterAsync(new RegisterRequest("nosecret2@example.com", "Blue-Line-Pass-7", "Test", "User", null, null, null));
 
         // Assert
         await act.Should().ThrowAsync<InvalidOperationException>()
@@ -288,8 +289,8 @@ public class AuthServiceTests : IDisposable
         // missing, not passed to SymmetricSecurityKey (which throws ArgumentException)
         var mockConfigEmptySecret = new Mock<IConfiguration>();
         mockConfigEmptySecret.Setup(c => c["Jwt:Secret"]).Returns("");
-        var serviceEmptySecret = new AuthService(_context, mockConfigEmptySecret.Object, _mockNotificationService.Object);
-        var request = new RegisterRequest("emptysecret@example.com", "Password1!", "John", "Doe", null, null, null);
+        var serviceEmptySecret = new AuthService(_context, mockConfigEmptySecret.Object, _mockNotificationService.Object, TestSecurity.NewThrottle(), TimeProvider.System);
+        var request = new RegisterRequest("emptysecret@example.com", "Blue-Line-Pass-7", "John", "Doe", null, null, null);
 
         // Act
         var act = () => serviceEmptySecret.RegisterAsync(request);
@@ -315,8 +316,8 @@ public class AuthServiceTests : IDisposable
             })
             .Build();
         configuration["Jwt:Secret"] = "dev-secret-key-for-local-development-only-min-32-chars";
-        var serviceWithFallback = new AuthService(_context, configuration, _mockNotificationService.Object);
-        var request = new RegisterRequest("devfallback@example.com", "Password1!", "John", "Doe", null, null, null);
+        var serviceWithFallback = new AuthService(_context, configuration, _mockNotificationService.Object, TestSecurity.NewThrottle(), TimeProvider.System);
+        var request = new RegisterRequest("devfallback@example.com", "Blue-Line-Pass-7", "John", "Doe", null, null, null);
 
         // Act
         var result = await serviceWithFallback.RegisterAsync(request);
@@ -336,7 +337,7 @@ public class AuthServiceTests : IDisposable
     public async Task LogoutAsync_ReturnsTrue()
     {
         // Arrange
-        var registerResult = await _sut.RegisterAsync(new RegisterRequest("logout@example.com", "Password1!", "John", "Doe", null, null, null));
+        var registerResult = await _sut.RegisterAsync(new RegisterRequest("logout@example.com", "Blue-Line-Pass-7", "John", "Doe", null, null, null));
 
         // Act
         var result = await _sut.LogoutAsync(registerResult.User.Id);

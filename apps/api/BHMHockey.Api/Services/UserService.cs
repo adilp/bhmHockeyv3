@@ -37,7 +37,8 @@ public class UserService : IUserService
         var user = await _context.Users.FindAsync(userId);
         if (user == null) return null;
 
-        return new UserDto(
+        // The caller's own account: includes MustChangePassword (see AccountUserDto)
+        return new AccountUserDto(new UserDto(
             user.Id,
             user.Email,
             user.FirstName,
@@ -51,7 +52,7 @@ public class UserService : IUserService
             0,    // TotalBadgeCount
             user.IsGhostPlayer,
             user.DLeagueTeam
-        );
+        ), user.MustChangePassword);
     }
 
     public async Task<UserDto> UpdateProfileAsync(Guid userId, UpdateUserProfileRequest request)
