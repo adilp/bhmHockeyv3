@@ -245,6 +245,9 @@ NEVER duplicate payment status → variant/text mapping inline. Always use `getP
 **Roster Payment Indicators (Organizer Only):**
 In the roster view (`DraggableRoster`), organizers see payment status badges instead of achievement badges for unpaid players. Paid players show their normal achievement badges. Controlled by `canManage` prop.
 
+**Other Players' Payment Status Is Organizer-Only Data:**
+The roster endpoint sends other players' `paymentStatus` (and email, phone, Venmo handle, waiver flag) only to someone who can manage the event; everyone else gets them blank except on their own row. A missing status must not be drawn as "Unpaid" - in the waitlist, gate the badge with `showsWaitlistPaymentBadge(canManage, status)` from `utils/payment.ts`. To pay the organizer, use `event.creatorVenmoHandle`, never a roster row.
+
 **Other Common Badges:**
 | Use Case | Variant | Text |
 |----------|---------|------|

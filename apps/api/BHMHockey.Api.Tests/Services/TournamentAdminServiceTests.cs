@@ -128,8 +128,8 @@ public class TournamentAdminServiceTests : IDisposable
         await AddTournamentAdmin(tournament.Id, admin.Id, "Admin", owner.Id);
         await AddTournamentAdmin(tournament.Id, scorekeeper.Id, "Scorekeeper", owner.Id);
 
-        // Act
-        var result = await _sut.GetAdminsAsync(tournament.Id);
+        // Act - asked by the owner
+        var result = await _sut.GetAdminsAsync(tournament.Id, owner.Id);
 
         // Assert
         result.Should().HaveCount(3);
@@ -140,7 +140,80 @@ public class TournamentAdminServiceTests : IDisposable
         var ownerDto = result.First(a => a.UserId == owner.Id);
         ownerDto.UserFirstName.Should().Be("Owner");
         ownerDto.UserLastName.Should().Be("User");
+        // The owner's own row carries their own address
         ownerDto.UserEmail.Should().Be("owner@example.com");
+    }
+
+    [Fact]
+    public async Task GetAdminsAsync_TournamentAdmin_SeesOtherAdminsMasked_AndOwnAddressInFull()
+    {
+        // An owner can make anyone an admin without that person doing anything, so the
+        // list must not hand back a full address for other people - only enough to tell
+        // two people with the same name apart.
+        var owner = await CreateTestUser("owner@example.com", "Owner", "User");
+        var admin = await CreateTestUser("admin@example.com", "Admin", "User");
+        var scorekeeper = await CreateTestUser("scorekeeper@example.com", "Score", "Keeper");
+        var tournament = await CreateTestTournament(owner.Id);
+        await AddTournamentAdmin(tournament.Id, admin.Id, "Admin", owner.Id);
+        await AddTournamentAdmin(tournament.Id, scorekeeper.Id, "Scorekeeper", owner.Id);
+
+        var asOwner = await _sut.GetAdminsAsync(tournament.Id, owner.Id);
+        asOwner.Single(a => a.UserId == owner.Id).UserEmail.Should().Be("owner@example.com");
+        asOwner.Single(a => a.UserId == admin.Id).UserEmail.Should().Be("a•••@example.com");
+        asOwner.Single(a => a.UserId == scorekeeper.Id).UserEmail.Should().Be("s•••@example.com");
+
+        var asAdmin = await _sut.GetAdminsAsync(tournament.Id, admin.Id);
+        asAdmin.Single(a => a.UserId == admin.Id).UserEmail.Should().Be("admin@example.com");
+        asAdmin.Single(a => a.UserId == owner.Id).UserEmail.Should().Be("o•••@example.com");
+    }
+
+    [Fact]
+    public async Task GetAdminsAsync_NotATournamentAdmin_GetsBlankAddresses()
+    {
+        var owner = await CreateTestUser("owner@example.com", "Owner", "User");
+        var admin = await CreateTestUser("admin@example.com", "Admin", "User");
+        var scorekeeper = await CreateTestUser("scorekeeper@example.com", "Score", "Keeper");
+        var outsider = await CreateTestUser("outsider@example.com", "Out", "Sider");
+        var tournament = await CreateTestTournament(owner.Id);
+        await AddTournamentAdmin(tournament.Id, admin.Id, "Admin", owner.Id);
+        await AddTournamentAdmin(tournament.Id, scorekeeper.Id, "Scorekeeper", owner.Id);
+
+        // Signed in, but nothing to do with the tournament
+        var asOutsider = await _sut.GetAdminsAsync(tournament.Id, outsider.Id);
+        asOutsider.Should().HaveCount(3);
+        asOutsider.Should().OnlyContain(a => a.UserEmail == string.Empty);
+        // ...and the rest of each row is exactly as before
+        asOutsider.Single(a => a.UserId == admin.Id).UserFirstName.Should().Be("Admin");
+        asOutsider.Single(a => a.UserId == admin.Id).Role.Should().Be("Admin");
+
+        // Not signed in at all (the endpoint is open)
+        var asAnonymous = await _sut.GetAdminsAsync(tournament.Id, null);
+        asAnonymous.Should().HaveCount(3);
+        asAnonymous.Should().OnlyContain(a => a.UserEmail == string.Empty);
+
+        // A scorekeeper enters scores but does not administer the tournament: their own
+        // address only
+        var asScorekeeper = await _sut.GetAdminsAsync(tournament.Id, scorekeeper.Id);
+        asScorekeeper.Single(a => a.UserId == scorekeeper.Id).UserEmail.Should().Be("scorekeeper@example.com");
+        asScorekeeper.Where(a => a.UserId != scorekeeper.Id).Should().OnlyContain(a => a.UserEmail == string.Empty);
+    }
+
+    [Fact]
+    public async Task AddAdminAsync_ReturnsTheNewAdminsAddressMasked()
+    {
+        // Adding someone as an admin must not be a way to read their address
+        var owner = await CreateTestUser("owner@example.com", "Owner", "User");
+        var target = await CreateTestUser("target@example.com", "Tar", "Get");
+        var tournament = await CreateTestTournament(owner.Id);
+
+        var added = await _sut.AddAdminAsync(tournament.Id, target.Id, "Scorekeeper", owner.Id);
+
+        added.UserId.Should().Be(target.Id);
+        added.UserEmail.Should().Be("t•••@example.com");
+        (await _sut.UpdateRoleAsync(tournament.Id, target.Id, "Admin", owner.Id))!
+            .UserEmail.Should().Be("t•••@example.com");
+        (await _sut.TransferOwnershipAsync(tournament.Id, target.Id, owner.Id))
+            .UserEmail.Should().Be("t•••@example.com");
     }
 
     [Fact]
@@ -167,7 +240,7 @@ public class TournamentAdminServiceTests : IDisposable
         await _context.SaveChangesAsync();
 
         // Act
-        var result = await _sut.GetAdminsAsync(tournament.Id);
+        var result = await _sut.GetAdminsAsync(tournament.Id, null);
 
         // Assert
         result.Should().BeEmpty();
@@ -184,7 +257,7 @@ public class TournamentAdminServiceTests : IDisposable
         await AddTournamentAdmin(tournament.Id, admin.Id, "Admin", owner.Id);
 
         // Act
-        var result = await _sut.GetAdminsAsync(tournament.Id);
+        var result = await _sut.GetAdminsAsync(tournament.Id, owner.Id);
 
         // Assert
         var adminDto = result.First(a => a.UserId == admin.Id);
@@ -200,7 +273,7 @@ public class TournamentAdminServiceTests : IDisposable
         var tournament = await CreateTestTournament(owner.Id);
 
         // Act
-        var result = await _sut.GetAdminsAsync(tournament.Id);
+        var result = await _sut.GetAdminsAsync(tournament.Id, owner.Id);
 
         // Assert
         var ownerDto = result.First(a => a.UserId == owner.Id);

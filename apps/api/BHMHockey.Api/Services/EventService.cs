@@ -15,6 +15,7 @@ public class EventService : IEventService
     private readonly IOrganizationWaiverService _waiverService;
     private readonly ILogger<EventService> _logger;
     private static readonly HashSet<string> ValidSkillLevels = new() { "Gold", "Silver", "Bronze", "D-League" };
+    private static readonly HashSet<string> ValidVisibilities = new() { "Public", "OrganizationMembers", "InviteOnly" };
 
     // Global fallback for "new events start as drafts", used when neither the request
     // nor the organization expresses a preference.
@@ -49,6 +50,15 @@ public class EventService : IEventService
             {
                 throw new InvalidOperationException($"Invalid skill level: '{level}'. Valid values: Gold, Silver, Bronze, D-League");
             }
+        }
+    }
+
+    private static void ValidateVisibility(string visibility)
+    {
+        if (!ValidVisibilities.Contains(visibility))
+        {
+            throw new InvalidOperationException(
+                $"Invalid visibility: '{visibility}'. Valid values: Public, OrganizationMembers, InviteOnly");
         }
     }
 
@@ -94,8 +104,28 @@ public class EventService : IEventService
 
     public async Task<EventDto> CreateAsync(CreateEventRequest request, Guid creatorId)
     {
+        // A game can only be posted under an organization by one of its admins. The game
+        // carries the organization's name, places its auto-roster regulars and notifies its
+        // subscribers, so this is checked first - before anything is validated, saved or
+        // sent. A missing or deactivated organization is refused the same way, so the
+        // answer does not say which organizations exist.
+        Organization? organization = null;
+        if (request.OrganizationId.HasValue)
+        {
+            organization = await _context.Organizations.FindAsync(request.OrganizationId.Value);
+            if (organization == null || !organization.IsActive
+                || !await _adminService.IsUserAdminAsync(organization.Id, creatorId))
+            {
+                _logger.LogWarning(
+                    "Event creation denied: user {UserId} is not an admin of an active organization {OrganizationId}",
+                    creatorId, request.OrganizationId.Value);
+                throw new UnauthorizedAccessException("You must be an admin of the organization to create an event for it");
+            }
+        }
+
         // Validate visibility rules
         var visibility = request.Visibility ?? "Public";
+        ValidateVisibility(visibility);
         if (visibility == "OrganizationMembers" && !request.OrganizationId.HasValue)
         {
             throw new InvalidOperationException("OrganizationMembers visibility requires an organization");
@@ -108,9 +138,6 @@ public class EventService : IEventService
 
         // Three-tier resolution for "start as draft": per-event request wins, then the
         // organization's default, then the global default.
-        Organization? organization = request.OrganizationId.HasValue
-            ? await _context.Organizations.FindAsync(request.OrganizationId.Value)
-            : null;
         var startAsDraft = request.StartAsDraft ?? organization?.DefaultStartAsDraft ?? DefaultStartAsDraft;
 
         var evt = new Event
@@ -551,6 +578,14 @@ public class EventService : IEventService
         // Handle visibility changes
         if (request.Visibility != null)
         {
+            // Only a change of visibility is validated: the edit form sends the current
+            // value back with every save, and a row written before this rule existed must
+            // stay editable even if it holds a value that would be refused today.
+            if (request.Visibility != evt.Visibility)
+            {
+                ValidateVisibility(request.Visibility);
+            }
+
             // Validate OrganizationMembers requires an organization
             if (request.Visibility == "OrganizationMembers" && !evt.OrganizationId.HasValue)
             {
@@ -935,7 +970,58 @@ public class EventService : IEventService
         }
     }
 
-    public async Task<List<EventRegistrationDto>> GetRegistrationsAsync(Guid eventId)
+    /// <summary>
+    /// The roster and waitlist as <paramref name="viewerUserId"/> may see it. Whoever can
+    /// manage the event gets every field. Everyone else - including anonymous callers -
+    /// gets what the roster screen draws (names, positions, badges, teams, order) with
+    /// other people's contact, payment and waiver details blanked; see
+    /// <see cref="RedactForViewer"/>. Every key stays in the response.
+    /// </summary>
+    public async Task<List<EventRegistrationDto>> GetRegistrationsAsync(Guid eventId, Guid? viewerUserId)
+    {
+        var full = await GetAllRegistrationsAsync(eventId);
+
+        if (viewerUserId.HasValue && await CanUserManageEventAsync(eventId, viewerUserId.Value))
+        {
+            return full;
+        }
+
+        return full.Select(r => RedactForViewer(r, viewerUserId)).ToList();
+    }
+
+    /// <summary>
+    /// What someone who does not manage the event sees of a registration. Their own row
+    /// is returned untouched. On anyone else's row the account's email, phone number,
+    /// Venmo handle and role, the payment status / timestamps / deadline and the waiver
+    /// flag are blanked: "" for the non-nullable strings, null for the nullable fields,
+    /// false for the flag - so the JSON keeps every key with the type clients expect.
+    /// </summary>
+    private static EventRegistrationDto RedactForViewer(EventRegistrationDto registration, Guid? viewerUserId)
+    {
+        if (viewerUserId.HasValue && registration.User.Id == viewerUserId.Value)
+        {
+            return registration;
+        }
+
+        return registration with
+        {
+            User = registration.User with
+            {
+                Email = string.Empty,
+                PhoneNumber = null,
+                VenmoHandle = null,
+                Role = string.Empty
+            },
+            PaymentStatus = null,
+            PaymentMarkedAt = null,
+            PaymentVerifiedAt = null,
+            PaymentDeadlineAt = null,
+            HasNotAcceptedWaiver = false
+        };
+    }
+
+    /// <summary>Every field of every registration. Callers decide who may see what.</summary>
+    private async Task<List<EventRegistrationDto>> GetAllRegistrationsAsync(Guid eventId)
     {
         // Include both registered and waitlisted users (exclude cancelled)
         // Order by RosterOrder (null values last), then by RegisteredAt
@@ -1088,14 +1174,16 @@ public class EventService : IEventService
     /// <summary>
     /// Pre-publish waitlist view for registered/waitlisted (non-manager) viewers when
     /// ShowWaitlistBeforePublish is on: ordered waitlist with names and registered positions,
-    /// but payment details stripped. Roster (Registered) entries are never included.
+    /// but payment details stripped from every row (the viewer's own included, as before)
+    /// and other people's contact and waiver details blanked like the published roster.
+    /// Roster (Registered) entries are never included.
     /// </summary>
-    public async Task<List<EventRegistrationDto>> GetPrePublishWaitlistAsync(Guid eventId)
+    public async Task<List<EventRegistrationDto>> GetPrePublishWaitlistAsync(Guid eventId, Guid? viewerUserId)
     {
         var waitlist = await GetWaitlistWithBadgesAsync(eventId);
 
         return waitlist
-            .Select(r => r with
+            .Select(r => RedactForViewer(r, viewerUserId) with
             {
                 PaymentStatus = null,
                 PaymentMarkedAt = null,

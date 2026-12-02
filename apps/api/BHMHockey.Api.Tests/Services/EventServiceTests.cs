@@ -2605,8 +2605,8 @@ public class EventServiceTests : IDisposable
             if (i < 2) await AwardBadge(other.Id, uncommon.Id);
         }
 
-        // Act
-        var registrations = await _sut.GetRegistrationsAsync(evt.Id);
+        // Act - badges are shown to every viewer, so ask as an anonymous one
+        var registrations = await _sut.GetRegistrationsAsync(evt.Id, viewerUserId: null);
 
         // Assert - rarest first, regardless of when they were earned
         var badges = registrations.Single().User.Badges!;
@@ -2640,7 +2640,7 @@ public class EventServiceTests : IDisposable
         }
 
         // Act
-        var registrations = await _sut.GetRegistrationsAsync(evt.Id);
+        var registrations = await _sut.GetRegistrationsAsync(evt.Id, viewerUserId: null);
 
         // Assert - the three least-held survive the cut, total still reports all five
         var user = registrations.Single().User;
@@ -2669,7 +2669,7 @@ public class EventServiceTests : IDisposable
         }
 
         // Act
-        var registrations = await _sut.GetRegistrationsAsync(evt.Id);
+        var registrations = await _sut.GetRegistrationsAsync(evt.Id, viewerUserId: null);
 
         // Assert - the compact roster row leads with the rare one
         registrations.Single().User.Badges![0].BadgeType.Code.Should().Be("RARE");
@@ -5063,7 +5063,7 @@ public class EventServiceTests : IDisposable
                 .ToListAsync());
 
         // Act
-        var result = await _sut.GetPrePublishWaitlistAsync(evt.Id);
+        var result = await _sut.GetPrePublishWaitlistAsync(evt.Id, wl1.Id);
 
         // Assert - only waitlisted entries, ordered, names + positions visible, payment stripped
         result.Should().HaveCount(2);
@@ -5078,6 +5078,13 @@ public class EventServiceTests : IDisposable
             && r.PaymentVerifiedAt == null
             && r.PaymentDeadlineAt == null);
         result.Should().NotContain(r => r.User.Id == registered.Id);
+
+        // The viewer keeps their own contact details; the other waitlisted player's are blank
+        result[0].User.Email.Should().Be("wl1@example.com");
+        result[1].User.Email.Should().BeEmpty();
+        result[1].User.Role.Should().BeEmpty();
+        result[1].User.PhoneNumber.Should().BeNull();
+        result[1].User.VenmoHandle.Should().BeNull();
     }
 
     #endregion
@@ -5339,8 +5346,8 @@ public class EventServiceTests : IDisposable
         await CreateRegistration(evt.Id, ghost.Id);
         await _waiverService.AcceptWaiverAsync(org.Id, new AcceptWaiverRequest(waiver!.Id, "Test User"), accepted.Id);
 
-        // Act
-        var registrations = await _sut.GetRegistrationsAsync(evt.Id);
+        // Act - the waiver flag is for whoever manages the event (here the org admin)
+        var registrations = await _sut.GetRegistrationsAsync(evt.Id, creator.Id);
 
         // Assert - only the unaccepted real user is flagged; ghost is exempt
         registrations.Should().HaveCount(3);
@@ -5360,12 +5367,12 @@ public class EventServiceTests : IDisposable
         await CreateRegistration(evt.Id, player.Id);
 
         // Act / Assert - no waiver
-        (await _sut.GetRegistrationsAsync(evt.Id)).Should().OnlyContain(r => !r.HasNotAcceptedWaiver);
+        (await _sut.GetRegistrationsAsync(evt.Id, creator.Id)).Should().OnlyContain(r => !r.HasNotAcceptedWaiver);
 
         // Cleared waiver
         await _waiverService.SetWaiverAsync(org.Id, "v1", creator.Id);
         await _waiverService.SetWaiverAsync(org.Id, "", creator.Id);
-        (await _sut.GetRegistrationsAsync(evt.Id)).Should().OnlyContain(r => !r.HasNotAcceptedWaiver);
+        (await _sut.GetRegistrationsAsync(evt.Id, creator.Id)).Should().OnlyContain(r => !r.HasNotAcceptedWaiver);
     }
 
     [Fact]
@@ -5378,7 +5385,7 @@ public class EventServiceTests : IDisposable
         await CreateRegistration(evt.Id, player.Id);
 
         // Act / Assert
-        (await _sut.GetRegistrationsAsync(evt.Id)).Should().OnlyContain(r => !r.HasNotAcceptedWaiver);
+        (await _sut.GetRegistrationsAsync(evt.Id, creator.Id)).Should().OnlyContain(r => !r.HasNotAcceptedWaiver);
     }
 
     #endregion

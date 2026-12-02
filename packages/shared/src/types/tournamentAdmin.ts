@@ -12,6 +12,9 @@ export interface TournamentAdminDto {
   userId: string;
   userFirstName: string;
   userLastName: string;
+  // Always present, filled in per viewer: your own row has your address; a tournament
+  // admin gets a masked form ("j•••@example.com") for the other admins; everyone else,
+  // signed in or not, gets "". Display only - never a key.
   userEmail: string;
   role: TournamentAdminRole;
   addedAt: string;
