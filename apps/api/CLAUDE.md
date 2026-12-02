@@ -76,6 +76,23 @@ When adding fields to `User` entity, update ALL `UserDto` creation sites:
 | Event Status | `"Draft"`, `"Published"`, `"Full"`, `"Completed"`, `"Cancelled"` |
 | Payment Status | `null`, `"Pending"`, `"MarkedPaid"`, `"Verified"` |
 | Position Keys | `"goalie"`, `"skater"` |
+| Venmo Handle | A Venmo username: 5-30 letters, digits, `-` or `_`. Stored bare (no `@`) |
+
+### Request sizes and ranges (`Services/RequestLimits.cs`)
+- Every limit on what a request may store lives in `RequestLimits` and is called explicitly from the service - not through `[ApiController]` model validation, whose automatic 400 is not the `{ "message" }` shape the apps read.
+- A refusal is an `InvalidOperationException` whose message names the field (400 `{ "message" }`).
+- **On an edit, check a field only when the value sent differs from the stored one.** The apps' edit forms send every field back, so a record that predates a rule must stay editable. Follow this when adding a rule.
+- Null means "not sent" and is never refused. Paging values (`GET /notifications`) are clamped, never refused.
+- Bounds are deliberately far outside what the app's forms produce (names 100, event name 200, free text 5,000, waiver 50,000, 1-500 players, 1-1440 minutes, cost 0-10,000, dates from 2000 to ten years ahead). Do not tighten them toward the forms' own limits - old app versions cannot be updated.
+
+### Venmo handles (`Services/VenmoHandleValidator.cs`)
+- Normalized on sign-up and on a profile save that changes the handle: spaces, a leading `@` and a pasted `venmo.com/...` link reduce to the bare username; anything else is refused. A handle sent back unchanged is stored as is.
+
+### Player sign-up (`EventService.RegisterAsync`)
+- A player can only register for a game `GetByIdAsync` would show them; an invisible game answers `"Event not found"`, exactly like a missing one. Cancelled games and deactivated accounts are refused. Organizer paths (add player, auto-roster, move to roster, guests) are exempt.
+
+### Player search for the add-player screen (`EventService.SearchUsersForEventAsync`)
+- Names match by substring; an email matches only as a complete address. Emails are returned masked (`EmailMasker`, e.g. `j•••@gmail.com`) - never return a full address from a search.
 
 ## Error Handling
 
