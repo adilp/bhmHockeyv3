@@ -282,7 +282,7 @@ public class FinishedGameAddPlayerTests : IDisposable
         var events = Events(Mock.Of<INotificationService>(MockBehavior.Strict));
 
         (await events.GetByIdAsync(evt.Id, _organizer.Id)).Should().NotBeNull();
-        (await events.GetRegistrationsAsync(evt.Id)).Should().ContainSingle(r => r.User.Id == _player.Id);
+        (await events.GetRegistrationsAsync(evt.Id, _organizer.Id)).Should().ContainSingle(r => r.User.Id == _player.Id);
         (await events.GetWaitlistWithBadgesAsync(evt.Id)).Should().BeEmpty();
         (await events.SearchUsersForEventAsync(evt.Id, _organizer.Id, "Nico")).Should().ContainSingle(u => u.Id == _newcomer.Id);
         (await events.GetByOrganizationAsync(_org.Id, _organizer.Id)).Should().Contain(e => e.Id == evt.Id);

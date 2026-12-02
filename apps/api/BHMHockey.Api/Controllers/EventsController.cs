@@ -111,7 +111,8 @@ public class EventsController : ControllerBase
     }
 
     /// <summary>
-    /// Create a new event. Requires authentication and Organizer/Admin role.
+    /// Create a new event. Requires authentication and Organizer/Admin role. An event for
+    /// an organization additionally requires the caller to be one of its admins (403).
     /// </summary>
     [Authorize]
     [HttpPost]
@@ -127,6 +128,12 @@ public class EventsController : ControllerBase
         {
             var eventDto = await _eventService.CreateAsync(request, userId);
             return CreatedAtAction(nameof(GetById), new { id = eventDto.Id }, eventDto);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Event creation denied for user {UserId}, organization {OrganizationId}",
+                userId, request.OrganizationId);
+            return Forbid();
         }
         catch (InvalidOperationException ex)
         {
@@ -244,6 +251,8 @@ public class EventsController : ControllerBase
     /// <summary>
     /// Get all registrations for an event.
     /// Returns empty list for non-organizers when roster is unpublished (draft mode).
+    /// Only someone who can manage the event receives players' contact, payment and
+    /// waiver details; for everyone else those fields are blank on other people's rows.
     /// </summary>
     [HttpGet("{id:guid}/registrations")]
     public async Task<ActionResult<List<EventRegistrationDto>>> GetRegistrations(Guid id)
@@ -254,17 +263,18 @@ public class EventsController : ControllerBase
         if (evt == null)
             return NotFound();
 
-        // Organizers and published events: full roster
+        // Organizers and published events: the whole roster. The service decides per
+        // viewer which fields are filled in (everything for a manager).
         if (evt.CanManage || evt.IsRosterPublished)
         {
-            return Ok(await _eventService.GetRegistrationsAsync(id));
+            return Ok(await _eventService.GetRegistrationsAsync(id, currentUserId));
         }
 
         // Pre-publish waitlist visibility: when enabled, viewers registered or waitlisted on the
         // event see the ordered waitlist (names + positions, no payment info). Roster names stay hidden.
         if (evt.ShowWaitlistBeforePublish && (evt.IsRegistered || evt.AmIWaitlisted))
         {
-            return Ok(await _eventService.GetPrePublishWaitlistAsync(id));
+            return Ok(await _eventService.GetPrePublishWaitlistAsync(id, currentUserId));
         }
 
         // Non-organizers on unpublished events: empty list

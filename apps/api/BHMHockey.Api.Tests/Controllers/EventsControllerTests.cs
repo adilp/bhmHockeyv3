@@ -250,6 +250,26 @@ public class EventsControllerTests
     }
 
     [Fact]
+    public async Task Create_ForAnOrganizationTheCallerDoesNotAdminister_ReturnsForbid()
+    {
+        // Arrange - the service refuses: the caller is not an admin of the organization
+        SetupAuthenticatedUser();
+        var request = new CreateEventRequest(
+            EventDate: DateTime.UtcNow.AddDays(7),
+            MaxPlayers: 10,
+            Cost: 0,
+            OrganizationId: _testOrgId);
+        _mockEventService.Setup(s => s.CreateAsync(request, _testUserId))
+            .ThrowsAsync(new UnauthorizedAccessException("You must be an admin of the organization to create an event for it"));
+
+        // Act
+        var result = await _controller.Create(request);
+
+        // Assert - 403, not 401 (a 401 would sign the app out) and not a 500
+        result.Result.Should().BeOfType<ForbidResult>();
+    }
+
+    [Fact]
     public async Task Create_WhenServiceThrowsInvalidOperation_ReturnsBadRequest()
     {
         // Arrange - e.g. invalid GroupMe link or invalid visibility config
@@ -567,7 +587,7 @@ public class EventsControllerTests
         // Controller checks the event exists (and roster visibility) before returning registrations
         _mockEventService.Setup(s => s.GetByIdAsync(_testEventId, _testUserId))
             .ReturnsAsync(CreateEventDto());
-        _mockEventService.Setup(s => s.GetRegistrationsAsync(_testEventId))
+        _mockEventService.Setup(s => s.GetRegistrationsAsync(_testEventId, _testUserId))
             .ReturnsAsync(registrations);
 
         // Act
@@ -610,7 +630,7 @@ public class EventsControllerTests
         SetupAuthenticatedUser();
         _mockEventService.Setup(s => s.GetByIdAsync(_testEventId, _testUserId))
             .ReturnsAsync(CreateEventDto(isRosterPublished: false, showWaitlistBeforePublish: true, isRegistered: true));
-        _mockEventService.Setup(s => s.GetPrePublishWaitlistAsync(_testEventId))
+        _mockEventService.Setup(s => s.GetPrePublishWaitlistAsync(_testEventId, _testUserId))
             .ReturnsAsync(CreateWaitlistDtos());
 
         // Act
@@ -621,7 +641,7 @@ public class EventsControllerTests
         var returned = okResult.Value.Should().BeAssignableTo<List<EventRegistrationDto>>().Subject;
         returned.Should().HaveCount(1);
         returned[0].IsWaitlisted.Should().BeTrue();
-        _mockEventService.Verify(s => s.GetRegistrationsAsync(It.IsAny<Guid>()), Times.Never);
+        _mockEventService.Verify(s => s.GetRegistrationsAsync(It.IsAny<Guid>(), It.IsAny<Guid?>()), Times.Never);
     }
 
     [Fact]
@@ -631,7 +651,7 @@ public class EventsControllerTests
         SetupAuthenticatedUser();
         _mockEventService.Setup(s => s.GetByIdAsync(_testEventId, _testUserId))
             .ReturnsAsync(CreateEventDto(isRosterPublished: false, showWaitlistBeforePublish: true, amIWaitlisted: true));
-        _mockEventService.Setup(s => s.GetPrePublishWaitlistAsync(_testEventId))
+        _mockEventService.Setup(s => s.GetPrePublishWaitlistAsync(_testEventId, _testUserId))
             .ReturnsAsync(CreateWaitlistDtos());
 
         // Act
@@ -641,7 +661,7 @@ public class EventsControllerTests
         var okResult = result.Result.Should().BeOfType<OkObjectResult>().Subject;
         var returned = okResult.Value.Should().BeAssignableTo<List<EventRegistrationDto>>().Subject;
         returned.Should().HaveCount(1);
-        _mockEventService.Verify(s => s.GetRegistrationsAsync(It.IsAny<Guid>()), Times.Never);
+        _mockEventService.Verify(s => s.GetRegistrationsAsync(It.IsAny<Guid>(), It.IsAny<Guid?>()), Times.Never);
     }
 
     [Fact]
@@ -659,8 +679,8 @@ public class EventsControllerTests
         var okResult = result.Result.Should().BeOfType<OkObjectResult>().Subject;
         var returned = okResult.Value.Should().BeAssignableTo<List<EventRegistrationDto>>().Subject;
         returned.Should().BeEmpty();
-        _mockEventService.Verify(s => s.GetPrePublishWaitlistAsync(It.IsAny<Guid>()), Times.Never);
-        _mockEventService.Verify(s => s.GetRegistrationsAsync(It.IsAny<Guid>()), Times.Never);
+        _mockEventService.Verify(s => s.GetPrePublishWaitlistAsync(It.IsAny<Guid>(), It.IsAny<Guid?>()), Times.Never);
+        _mockEventService.Verify(s => s.GetRegistrationsAsync(It.IsAny<Guid>(), It.IsAny<Guid?>()), Times.Never);
     }
 
     [Fact]
@@ -678,7 +698,28 @@ public class EventsControllerTests
         var okResult = result.Result.Should().BeOfType<OkObjectResult>().Subject;
         var returned = okResult.Value.Should().BeAssignableTo<List<EventRegistrationDto>>().Subject;
         returned.Should().BeEmpty();
-        _mockEventService.Verify(s => s.GetPrePublishWaitlistAsync(It.IsAny<Guid>()), Times.Never);
+        _mockEventService.Verify(s => s.GetPrePublishWaitlistAsync(It.IsAny<Guid>(), It.IsAny<Guid?>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetRegistrations_Anonymous_AsksTheServiceForTheAnonymousView()
+    {
+        // Arrange - nobody signed in, public game with a published roster. The endpoint
+        // stays open; what an anonymous caller may see is decided by the service, which
+        // must be told there is no viewer (null), never handed a default "show all".
+        SetupUnauthenticatedUser();
+        _mockEventService.Setup(s => s.GetByIdAsync(_testEventId, null))
+            .ReturnsAsync(CreateEventDto());
+        _mockEventService.Setup(s => s.GetRegistrationsAsync(_testEventId, null))
+            .ReturnsAsync(new List<EventRegistrationDto>());
+
+        // Act
+        var result = await _controller.GetRegistrations(_testEventId);
+
+        // Assert
+        result.Result.Should().BeOfType<OkObjectResult>();
+        _mockEventService.Verify(s => s.GetRegistrationsAsync(_testEventId, null), Times.Once);
+        _mockEventService.Verify(s => s.GetRegistrationsAsync(_testEventId, It.Is<Guid?>(v => v != null)), Times.Never);
     }
 
     [Fact]
@@ -688,15 +729,15 @@ public class EventsControllerTests
         SetupAuthenticatedUser();
         _mockEventService.Setup(s => s.GetByIdAsync(_testEventId, _testUserId))
             .ReturnsAsync(CreateEventDto(isRosterPublished: false, isCreator: true));
-        _mockEventService.Setup(s => s.GetRegistrationsAsync(_testEventId))
+        _mockEventService.Setup(s => s.GetRegistrationsAsync(_testEventId, _testUserId))
             .ReturnsAsync(new List<EventRegistrationDto>());
 
         // Act
         await _controller.GetRegistrations(_testEventId);
 
         // Assert
-        _mockEventService.Verify(s => s.GetRegistrationsAsync(_testEventId), Times.Once);
-        _mockEventService.Verify(s => s.GetPrePublishWaitlistAsync(It.IsAny<Guid>()), Times.Never);
+        _mockEventService.Verify(s => s.GetRegistrationsAsync(_testEventId, _testUserId), Times.Once);
+        _mockEventService.Verify(s => s.GetPrePublishWaitlistAsync(It.IsAny<Guid>(), It.IsAny<Guid?>()), Times.Never);
     }
 
     #endregion
