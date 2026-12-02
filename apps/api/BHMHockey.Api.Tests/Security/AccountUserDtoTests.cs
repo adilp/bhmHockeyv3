@@ -36,7 +36,8 @@ public class AccountUserDtoTests
         var plainJson = JsonSerializer.Serialize(plain, Web);
         var accountJson = JsonSerializer.Serialize<object>(account, Web);
 
-        PropertyNames(accountJson).Should().BeEquivalentTo(PropertyNames(plainJson).Append("mustChangePassword"));
+        PropertyNames(accountJson).Should().BeEquivalentTo(
+            PropertyNames(plainJson).Append("mustChangePassword").Append("emailVerified"));
         var parsed = JsonDocument.Parse(accountJson).RootElement;
         parsed.GetProperty("mustChangePassword").GetBoolean().Should().BeTrue();
         foreach (var property in JsonDocument.Parse(plainJson).RootElement.EnumerateObject())
@@ -85,7 +86,7 @@ public class AccountUserDtoTests
         await context.SaveChangesAsync();
 
         // GET /users/me returns exactly this object
-        var me = await new UserService(context, Moq.Mock.Of<IAccountSessionService>(), Moq.Mock.Of<IEventService>()).GetUserByIdAsync(user.Id);
+        var me = await new UserService(context, Moq.Mock.Of<IAccountSessionService>(), Moq.Mock.Of<IEventService>(), TestSecurity.NoSettings()).GetUserByIdAsync(user.Id);
 
         me.Should().BeOfType<AccountUserDto>().Which.MustChangePassword.Should().Be(mustChange);
         me!.Email.Should().Be("skater@example.test");

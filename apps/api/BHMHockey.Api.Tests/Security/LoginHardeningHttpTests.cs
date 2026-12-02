@@ -81,6 +81,7 @@ public class LoginHardeningHttpTests
             builder.Services.AddSingleton(Mock.Of<IAccountSessionService>());
             builder.Services.AddScoped<IAuthService, AuthService>();
             builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();
+            builder.Services.AddScoped<IEmailVerificationService, EmailVerificationService>();
             builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 .AddJwtBearer(options =>
                 {
@@ -498,7 +499,7 @@ public class LoginHardeningHttpTests
         body.EnumerateObject().Select(p => p.Name).Should().Equal("token", "refreshToken", "user");
         body.GetProperty("user").EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
             "id", "email", "firstName", "lastName", "phoneNumber", "positions", "venmoHandle", "role", "createdAt",
-            "badges", "totalBadgeCount", "isGhostPlayer", "dLeagueTeam", "mustChangePassword");
+            "badges", "totalBadgeCount", "isGhostPlayer", "dLeagueTeam", "mustChangePassword", "emailVerified");
     }
 
     // =====================================================================

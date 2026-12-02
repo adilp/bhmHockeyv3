@@ -52,7 +52,8 @@ public class AuthServiceTests : IDisposable
 
     private AuthService CreateService(IConfiguration configuration) =>
         new(_context, configuration, _mockNotificationService.Object, _mockSessions.Object, NullLogger<AuthService>.Instance,
-            TestSecurity.NewThrottle(), TimeProvider.System);
+            TestSecurity.NewThrottle(), TimeProvider.System,
+            TestSecurity.VerificationOff(), Mock.Of<IPasswordResetService>());
 
     #region Registration Tests
 

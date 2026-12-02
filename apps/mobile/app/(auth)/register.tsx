@@ -22,6 +22,8 @@ import {
 } from '../../components';
 import { colors, spacing, radius } from '../../theme';
 import { PASSWORD_HINT, validateNewPassword } from '../../utils/passwordReset';
+import { routeAfterSignIn } from '../../utils/passwordChangeGate';
+import { ACCOUNT_RESTORE_EMAIL_SENT } from '@bhmhockey/shared';
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -72,8 +74,23 @@ export default function RegisterScreen() {
         positions,
         venmoHandle: venmoHandle || undefined,
       });
-      router.replace('/(tabs)');
+      // A new account goes to Confirm Email first (see utils/emailVerificationGate.ts)
+      router.replace(routeAfterSignIn(useAuthStore.getState().user));
     } catch (error: any) {
+      if (error?.code === ACCOUNT_RESTORE_EMAIL_SENT) {
+        // This email belongs to a deleted account. Nothing was created; the
+        // server emailed a link and a code that bring the account back once a
+        // new password is chosen - which is what the reset screen does.
+        Alert.alert('Check Your Email', error.message, [
+          {
+            text: 'Enter Code',
+            onPress: () =>
+              router.push({ pathname: '/(auth)/reset-password', params: { email: email.trim(), sent: '1' } }),
+          },
+          { text: 'OK', style: 'cancel' },
+        ]);
+        return;
+      }
       console.error('Registration error:', error);
       Alert.alert(
         'Registration Failed',

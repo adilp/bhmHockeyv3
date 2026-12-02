@@ -12,6 +12,13 @@ public interface IPasswordResetService
     Task RequestResetAsync(string email);
 
     /// <summary>
+    /// Someone signed up with the email of a deleted account: email that address
+    /// a link and code that bring the account back once a new password is chosen.
+    /// Rate limited and failure-tolerant like <see cref="RequestResetAsync"/>.
+    /// </summary>
+    Task RequestAccountRestoreAsync(BHMHockey.Api.Models.Entities.User deletedAccount);
+
+    /// <summary>
     /// Set a new password using the link token, or the email plus code.
     /// </summary>
     /// <exception cref="InvalidOperationException">The token or code is invalid, used, expired, or the password is too short</exception>

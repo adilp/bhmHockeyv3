@@ -1,6 +1,4 @@
 using System.Net;
-using System.Security.Cryptography;
-using System.Text;
 using BHMHockey.Api.Data;
 using BHMHockey.Api.Models.DTOs;
 using BHMHockey.Api.Models.Entities;
@@ -76,6 +74,21 @@ public class PasswordResetService : IPasswordResetService
             return;
         }
 
+        await IssueAsync(user, restoresAccount: false);
+    }
+
+    public async Task RequestAccountRestoreAsync(User deletedAccount)
+    {
+        if (deletedAccount.IsActive || deletedAccount.IsGhostPlayer)
+        {
+            return;
+        }
+
+        await IssueAsync(deletedAccount, restoresAccount: true);
+    }
+
+    private async Task IssueAsync(User user, bool restoresAccount)
+    {
         var now = DateTime.UtcNow;
         var windowStart = now - RequestWindow;
         var recentRequests = await _context.PasswordResetTokens
@@ -96,15 +109,16 @@ public class PasswordResetService : IPasswordResetService
             previous.InvalidatedAt = now;
         }
 
-        var token = GenerateToken();
-        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+        var token = OneTimeCodes.NewLinkToken();
+        var code = OneTimeCodes.NewCode();
         var reset = new PasswordResetToken
         {
             Id = Guid.NewGuid(),
             UserId = user.Id,
             TokenHash = Sha256(token),
             CreatedAt = now,
-            ExpiresAt = now.AddMinutes(ExpiryMinutes)
+            ExpiresAt = now.AddMinutes(ExpiryMinutes),
+            RestoresAccount = restoresAccount
         };
         reset.CodeHash = HashCode(reset.Id, code);
 
@@ -112,12 +126,15 @@ public class PasswordResetService : IPasswordResetService
         await _context.SaveChangesAsync();
 
         var link = $"{LinkBaseUrl}?token={Uri.EscapeDataString(token)}";
-        var (subject, text, html) = BuildEmail(user.FirstName, link, code, ExpiryMinutes);
+        var (subject, text, html) = restoresAccount
+            ? BuildRestoreEmail(user.FirstName, link, code, ExpiryMinutes)
+            : BuildEmail(user.FirstName, link, code, ExpiryMinutes);
 
         try
         {
             await _emailSender.SendAsync(user.Email, subject, text, html);
-            _logger.LogInformation("Password reset email sent to user {UserId}", user.Id);
+            _logger.LogInformation(
+                "{Kind} email sent to user {UserId}", restoresAccount ? "Account restore" : "Password reset", user.Id);
         }
         catch (Exception ex)
         {
@@ -194,7 +211,11 @@ public class PasswordResetService : IPasswordResetService
         }
 
         var user = reset.User;
-        if (!user.IsActive || user.IsGhostPlayer)
+        // A deleted account comes back only through the email sent when someone
+        // signed up with its address (RestoresAccount) - never through an
+        // ordinary "forgot password"
+        var restoring = !user.IsActive && reset.RestoresAccount;
+        if ((!user.IsActive && !restoring) || user.IsGhostPlayer)
         {
             throw new InvalidOperationException(InvalidMessage);
         }
@@ -214,6 +235,13 @@ public class PasswordResetService : IPasswordResetService
         }
 
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+        if (restoring)
+        {
+            user.IsActive = true;
+            _logger.LogInformation("Deleted account {UserId} was restored by email", user.Id);
+        }
+        // Whoever completes this received the email, so the address is theirs
+        user.EmailVerifiedAt ??= now;
         // A reset means the old password may be in someone else's hands: end
         // every token issued so far, on every device
         user.TokenVersion++;
@@ -323,19 +351,45 @@ public class PasswordResetService : IPasswordResetService
         && reset.FailedAttempts < MaxCodeAttempts;
 
     private static bool CodeMatches(PasswordResetToken reset, string code) =>
-        CryptographicOperations.FixedTimeEquals(
-            Encoding.UTF8.GetBytes(HashCode(reset.Id, code)),
-            Encoding.UTF8.GetBytes(reset.CodeHash));
+        OneTimeCodes.CodeMatches(reset.Id, code, reset.CodeHash);
 
-    private static string HashCode(Guid resetId, string code) => Sha256($"{resetId:N}:{code}");
+    private static string HashCode(Guid resetId, string code) => OneTimeCodes.HashCode(resetId, code);
 
-    private static string Sha256(string value) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+    private static string Sha256(string value) => OneTimeCodes.Sha256(value);
 
-    /// URL-safe base64 of 32 random bytes (256 bits)
-    private static string GenerateToken() =>
-        Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
-            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    private static (string Subject, string Text, string Html) BuildRestoreEmail(
+        string firstName, string link, string code, int expiryMinutes)
+    {
+        var name = string.IsNullOrWhiteSpace(firstName) ? "there" : firstName.Trim();
+        const string subject = "Bring back your BHM Hockey account";
+
+        var text =
+            $"Hi {name},\n\n" +
+            "Someone just tried to sign up for BHM Hockey with this email address. " +
+            "It belongs to an account that was deleted, and you can bring that account back - " +
+            "with its game history, badges and organizations - by choosing a new password.\n\n" +
+            $"Tap this link on your phone to choose a new password:\n{link}\n\n" +
+            $"Or in the app, choose Forgot Password and enter this code: {code}\n\n" +
+            $"The link and code work once and expire in {expiryMinutes} minutes.\n\n" +
+            "If this wasn't you, you can ignore this email - the account stays deleted.\n\n" +
+            "- BHM Hockey";
+
+        var safeName = WebUtility.HtmlEncode(name);
+        var safeLink = WebUtility.HtmlEncode(link);
+        var html =
+            "<!doctype html><html><body style=\"font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1f2328;line-height:1.5;\">" +
+            $"<p>Hi {safeName},</p>" +
+            "<p>Someone just tried to sign up for BHM Hockey with this email address. It belongs to an account that was deleted, " +
+            "and you can bring that account back - with its game history, badges and organizations - by choosing a new password.</p>" +
+            $"<p><a href=\"{safeLink}\" style=\"display:inline-block;background:#00D9C0;color:#0D1117;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600;\">Bring back my account</a></p>" +
+            "<p>Or in the app, choose Forgot Password and enter this code:</p>" +
+            $"<p style=\"font-size:28px;font-weight:700;letter-spacing:6px;font-family:Menlo,Consolas,monospace;\">{code}</p>" +
+            $"<p style=\"color:#59636e;\">The link and code work once and expire in {expiryMinutes} minutes. " +
+            "If this wasn't you, you can ignore this email - the account stays deleted.</p>" +
+            "<p>- BHM Hockey</p></body></html>";
+
+        return (subject, text, html);
+    }
 
     private static (string Subject, string Text, string Html) BuildEmail(
         string firstName, string link, string code, int expiryMinutes)

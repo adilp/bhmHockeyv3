@@ -147,6 +147,7 @@ builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
 builder.Services.AddScoped<ISmtpDiagnostics, SmtpEmailSender>();
 builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();
+builder.Services.AddScoped<IEmailVerificationService, EmailVerificationService>();
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<IOrganizationService, OrganizationService>();
 builder.Services.AddScoped<IOrganizationAdminService, OrganizationAdminService>();
@@ -279,6 +280,8 @@ app.UseCors("AllowExpoApp");
 app.UseSessionCheckFailureAs503();
 app.UseAuthentication();
 app.UseAuthorization();
+// An account that has not confirmed its email may look, not act
+app.UseEmailVerificationGate();
 
 // Per-address limit on the sign-in endpoints only (see LoginSecurityExtensions)
 app.UseLoginSecurity();

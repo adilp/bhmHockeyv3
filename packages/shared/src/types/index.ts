@@ -20,6 +20,10 @@ export interface User {
   // Only on the signed-in user's own account (login response and GET /users/me):
   // true while their password is an admin-issued temporary one
   mustChangePassword?: boolean;
+  // Only on the signed-in user's own account (sign-up and login responses,
+  // GET /users/me): false until they confirm their email address. Absent from
+  // a server that predates email confirmation - treat absent as confirmed.
+  emailVerified?: boolean;
 }
 
 export type UserRole = 'Player' | 'Organizer' | 'Admin';
@@ -549,6 +553,8 @@ export interface ApiError {
   message: string;
   errors?: Record<string, string[]>;
   statusCode: number;
+  /** A machine-readable reason, on the few refusals the app reacts to (e.g. 'account_restore_email_sent'). */
+  code?: string;
 }
 
 // Notification types (Phase: In-App Notification Center)
@@ -1305,6 +1311,15 @@ export interface ConfirmPasswordResetRequest {
 export interface PasswordResetMessageResponse {
   message: string;
 }
+
+/** Answer to "send a new confirmation email" and "confirm with this code". */
+export interface EmailVerificationResponse {
+  message: string;
+  emailVerified: boolean;
+}
+
+/** `ApiError.code` when sign-up used the email of a deleted account: nothing was created, an email was sent. */
+export const ACCOUNT_RESTORE_EMAIL_SENT = 'account_restore_email_sent';
 
 // ============================================
 // Tournament Audit Log Types (TRN-029)

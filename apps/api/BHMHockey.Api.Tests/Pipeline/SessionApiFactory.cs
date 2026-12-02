@@ -84,6 +84,12 @@ public class SessionApiFactory : WebApplicationFactory<Program>
     /// <summary>What Jwt:ExpiryMinutes is set to. Null leaves appsettings.json's value in place.</summary>
     public string? ExpiryMinutes { get; init; }
 
+    /// <summary>
+    /// EmailVerification:Required. Off unless a test is about it, so the session
+    /// tests' freshly registered accounts can act straight away.
+    /// </summary>
+    public bool RequireEmailConfirmation { get; init; }
+
     public TestClock Clock { get; } = new();
     public CapturingEmailSender Emails { get; } = new();
     public LookupFault LookupFault { get; } = new();
@@ -104,6 +110,7 @@ public class SessionApiFactory : WebApplicationFactory<Program>
         {
             builder.UseSetting("Jwt:ExpiryMinutes", ExpiryMinutes);
         }
+        builder.UseSetting("EmailVerification:Required", RequireEmailConfirmation ? "true" : "false");
         builder.UseSetting(
             "ConnectionStrings:DefaultConnection",
             "Host=127.0.0.1;Port=1;Database=unused;Username=unused;Password=unused");

@@ -11,6 +11,22 @@ using System.Text;
 
 namespace BHMHockey.Api.Services;
 
+/// <summary>
+/// Sign-up used the email of a deleted account. Nothing was created or handed
+/// over; an email went to that address with the way to bring the account back.
+/// An InvalidOperationException so every existing caller answers 400 with the message.
+/// </summary>
+public sealed class AccountRestoreEmailSentException : InvalidOperationException
+{
+    public const string Code = "account_restore_email_sent";
+    public const string RestoreMessage =
+        "This email belongs to an account that was deleted. We've sent it an email with a link and a code to bring the account back.";
+
+    public AccountRestoreEmailSentException() : base(RestoreMessage)
+    {
+    }
+}
+
 public class AuthService : IAuthService
 {
     private const string ADMIN_EMAIL = "a@a.com";
@@ -22,6 +38,8 @@ public class AuthService : IAuthService
     private readonly ILogger<AuthService> _logger;
     private readonly ILoginThrottle _loginThrottle;
     private readonly TimeProvider _clock;
+    private readonly IEmailVerificationService _emailVerification;
+    private readonly IPasswordResetService _passwordReset;
 
     public AuthService(
         AppDbContext context,
@@ -30,8 +48,12 @@ public class AuthService : IAuthService
         IAccountSessionService sessions,
         ILogger<AuthService> logger,
         ILoginThrottle loginThrottle,
-        TimeProvider clock)
+        TimeProvider clock,
+        IEmailVerificationService emailVerification,
+        IPasswordResetService passwordReset)
     {
+        _emailVerification = emailVerification;
+        _passwordReset = passwordReset;
         _context = context;
         _configuration = configuration;
         _notificationService = notificationService;
@@ -61,11 +83,23 @@ public class AuthService : IAuthService
         var passwordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
 
         // Signing up with the email of a deleted account brings that account
-        // back, with its game history, badges and organization memberships.
+        // back, with its game history, badges and organization memberships -
+        // but only for whoever receives mail at that address. Typing the address
+        // into the sign-up form proves nothing, so the account is not handed
+        // over here: its owner gets an email and finishes there.
         var deleted = sameEmail.FirstOrDefault(u => u.Email == request.Email)
             ?? sameEmail.OrderBy(u => u.CreatedAt).FirstOrDefault();
         if (deleted != null)
         {
+            if (_emailVerification.IsRequired)
+            {
+                await _passwordReset.RequestAccountRestoreAsync(deleted);
+                _logger.LogInformation(
+                    "Sign-up with the email of deleted account {UserId}: restore email requested", deleted.Id);
+                throw new AccountRestoreEmailSentException();
+            }
+
+            // Email confirmation switched off (EmailVerification:Required=false)
             return await ReactivateAsync(deleted, request, passwordHash);
         }
 
@@ -79,17 +113,27 @@ public class AuthService : IAuthService
             PhoneNumber = request.PhoneNumber,
             Positions = request.Positions,
             VenmoHandle = VenmoHandleValidator.Normalize(request.VenmoHandle), // throws InvalidOperationException (400) unless a Venmo username; blank -> null
-            Role = "Player"
+            Role = "Player",
+            // Unconfirmed until the link or code from the email comes back. With
+            // confirmation switched off the account starts confirmed, so turning
+            // it on later does not strand accounts that were never sent an email.
+            EmailVerifiedAt = _emailVerification.IsRequired ? null : DateTime.UtcNow
         };
 
         _context.Users.Add(user);
         await _context.SaveChangesAsync();
 
+        if (_emailVerification.IsRequired)
+        {
+            // A failed send does not undo the sign-up: the app offers "send a new email"
+            await _emailVerification.SendAsync(user);
+        }
+
         // Generate tokens
         var token = GenerateJwtToken(user);
         var refreshToken = GenerateRefreshToken();
 
-        var userDto = MapToUserDto(user);
+        var userDto = new AccountUserDto(MapToUserDto(user), user.MustChangePassword, _emailVerification.IsVerified(user));
         return new AuthResponse(token, refreshToken, userDto);
     }
 
@@ -124,7 +168,8 @@ public class AuthService : IAuthService
 
         _logger.LogInformation("Deleted account {UserId} was reactivated by signing up again", user.Id);
 
-        return new AuthResponse(GenerateJwtToken(user), GenerateRefreshToken(), MapToUserDto(user));
+        return new AuthResponse(GenerateJwtToken(user), GenerateRefreshToken(),
+            new AccountUserDto(MapToUserDto(user), user.MustChangePassword, _emailVerification.IsVerified(user)));
     }
 
     /// <summary>
@@ -179,7 +224,7 @@ public class AuthService : IAuthService
         var token = GenerateJwtToken(user);
         var refreshToken = GenerateRefreshToken();
 
-        var userDto = new AccountUserDto(MapToUserDto(user), user.MustChangePassword);
+        var userDto = new AccountUserDto(MapToUserDto(user), user.MustChangePassword, _emailVerification.IsVerified(user));
         return new AuthResponse(token, refreshToken, userDto);
     }
 

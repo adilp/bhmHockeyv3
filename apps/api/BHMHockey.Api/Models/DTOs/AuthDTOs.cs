@@ -97,3 +97,8 @@ public record ConfirmPasswordResetRequest(
 );
 
 public record PasswordResetMessageResponse(string Message);
+
+/// <summary>The 6-digit code from the "confirm your email" email.</summary>
+public record ConfirmEmailRequest(string Code);
+
+public record EmailVerificationResponse(string Message, bool EmailVerified);

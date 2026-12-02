@@ -48,6 +48,11 @@ public class AuthController : ControllerBase
             var response = await _authService.RegisterAsync(request);
             return Ok(response);
         }
+        catch (AccountRestoreEmailSentException ex)
+        {
+            // `code` lets the app take the person to the screen where the emailed code goes
+            return BadRequest(new { message = ex.Message, code = AccountRestoreEmailSentException.Code });
+        }
         catch (InvalidOperationException ex)
         {
             return BadRequest(new { message = ex.Message });

@@ -31,6 +31,11 @@ import {
 } from '../utils/deepLinks';
 import { useOtaUpdates } from '../hooks';
 import { CHANGE_PASSWORD_ROUTE, shouldRedirectToChangePassword } from '../utils/passwordChangeGate';
+import {
+  VERIFY_EMAIL_ROUTE,
+  mustVerifyEmailNow,
+  shouldRedirectToVerifyEmail,
+} from '../utils/emailVerificationGate';
 
 // Disable font scaling globally to prevent text overflow on devices with large font settings
 // This must be set before any components render
@@ -65,8 +70,13 @@ function RootLayoutContent() {
   useEffect(() => {
     if (shouldRedirectToChangePassword(isAuthenticated, currentUser, segments)) {
       router.replace(CHANGE_PASSWORD_ROUTE);
+    } else if (shouldRedirectToVerifyEmail(isAuthenticated, currentUser, segments)) {
+      // A new account that has not confirmed its email address yet: the
+      // server refuses everything but looking around until it does
+      router.replace(VERIFY_EMAIL_ROUTE);
     }
   }, [isAuthenticated, currentUser, segments, router]);
+  const awaitingEmailConfirmation = mustVerifyEmailNow(isAuthenticated, currentUser);
   const notificationListener = useRef<Notifications.Subscription | null>(null);
   const responseListener = useRef<Notifications.Subscription | null>(null);
   const lastHandledNotificationId = useRef<string | null>(null);
@@ -285,7 +295,7 @@ function RootLayoutContent() {
 
       {/* Blocking waiver gate - non-dismissible, one org at a time until the
           queue is empty. Accept or leave are the only ways forward. */}
-      {isAuthenticated && currentPendingWaiver && (
+      {isAuthenticated && !awaitingEmailConfirmation && currentPendingWaiver && (
         <WaiverAcceptanceModal
           visible
           organizationName={currentPendingWaiver.organizationName}
@@ -296,7 +306,7 @@ function RootLayoutContent() {
       )}
 
       {/* Badge celebration modal - shown when uncelebrated badges exist */}
-      {isShowingCelebration && currentBadge && (
+      {isShowingCelebration && !awaitingEmailConfirmation && currentBadge && (
         <BadgeCelebrationModal
           badge={currentBadge}
           remaining={remaining}
@@ -356,6 +366,7 @@ function RootLayoutContent() {
         {/* admin and settings are nested stacks; this stack draws their only header */}
         <Stack.Screen name="admin" options={{ title: 'Admin Panel' }} />
         <Stack.Screen name="settings" options={{ title: 'Change Password' }} />
+        <Stack.Screen name="verify-email" options={{ headerShown: false, gestureEnabled: false }} />
       </Stack>
     </View>
   );

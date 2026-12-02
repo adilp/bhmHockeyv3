@@ -31,4 +31,9 @@ public class PasswordResetToken
     public DateTime ExpiresAt { get; set; }
     public DateTime? UsedAt { get; set; }
     public DateTime? InvalidatedAt { get; set; }
+
+    /// True when this request was made by signing up with the email of a deleted
+    /// account: completing it brings the account back. An ordinary "forgot
+    /// password" request never does. Database default false.
+    public bool RestoresAccount { get; set; }
 }

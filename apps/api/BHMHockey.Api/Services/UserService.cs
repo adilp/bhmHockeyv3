@@ -10,6 +10,7 @@ public class UserService : IUserService
     private readonly AppDbContext _context;
     private readonly IAccountSessionService _sessions;
     private readonly IEventService _eventService;
+    private readonly IConfiguration _configuration;
 
     // Valid position keys and skill levels
     private static readonly HashSet<string> ValidPositionKeys = new() { "goalie", "skater" };
@@ -30,8 +31,9 @@ public class UserService : IUserService
         "D-League", "Bronze"
     };
 
-    public UserService(AppDbContext context, IAccountSessionService sessions, IEventService eventService)
+    public UserService(AppDbContext context, IAccountSessionService sessions, IEventService eventService, IConfiguration configuration)
     {
+        _configuration = configuration;
         _context = context;
         _sessions = sessions;
         _eventService = eventService;
@@ -42,7 +44,7 @@ public class UserService : IUserService
         var user = await _context.Users.FindAsync(userId);
         if (user == null) return null;
 
-        // The caller's own account: includes MustChangePassword (see AccountUserDto)
+        // The caller's own account: includes MustChangePassword and EmailVerified (see AccountUserDto)
         return new AccountUserDto(new UserDto(
             user.Id,
             user.Email,
@@ -57,7 +59,7 @@ public class UserService : IUserService
             0,    // TotalBadgeCount
             user.IsGhostPlayer,
             user.DLeagueTeam
-        ), user.MustChangePassword);
+        ), user.MustChangePassword, EmailVerificationSettings.IsVerified(_configuration, user));
     }
 
     public async Task<UserDto> UpdateProfileAsync(Guid userId, UpdateUserProfileRequest request)

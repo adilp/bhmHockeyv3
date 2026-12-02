@@ -131,7 +131,7 @@ public class AccountSessionService : IAccountSessionService
         var account = await _context.Users
             .AsNoTracking()
             .Where(u => u.Id == userId)
-            .Select(u => new { u.IsActive, u.Role, u.TokenVersion })
+            .Select(u => new { u.IsActive, u.Role, u.TokenVersion, EmailVerified = u.EmailVerifiedAt != null })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (account == null)
@@ -150,7 +150,8 @@ public class AccountSessionService : IAccountSessionService
             account.IsActive,
             account.Role,
             account.TokenVersion,
-            revoked.ToHashSet(StringComparer.Ordinal));
+            revoked.ToHashSet(StringComparer.Ordinal),
+            account.EmailVerified);
     }
 
     private async Task<AccountSessionState?> LoadAndCacheAsync(Guid userId, CancellationToken cancellationToken)
@@ -188,6 +189,6 @@ public class AccountSessionService : IAccountSessionService
             return SessionCheck.Rejected("the token was logged out");
         }
 
-        return SessionCheck.Valid(state.Role);
+        return SessionCheck.Valid(state.Role, state.EmailVerified);
     }
 }

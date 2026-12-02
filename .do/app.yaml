@@ -130,6 +130,14 @@ services:
         scope: RUN_TIME
         value: https://bhmhockey.com/reset
 
+      # New accounts must confirm their email address before they can do anything
+      # but look around. Depends on the Smtp__ settings above actually sending:
+      # if email delivery is down, set this to "false" until it is fixed, or
+      # nobody new can get going.
+      - key: EmailVerification__Required
+        scope: RUN_TIME
+        value: "true"
+
       # CORS Configuration
       - key: Cors__AllowedOrigins
         scope: RUN_TIME

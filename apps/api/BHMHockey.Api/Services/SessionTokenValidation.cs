@@ -113,6 +113,10 @@ public static class SessionTokenValidation
         if (principal.Identity is ClaimsIdentity primary)
         {
             primary.AddClaim(new Claim(ClaimTypes.Role, check.Role!));
+            // Read by EmailVerificationGate; like the role, always the account's
+            // state now, never what a token says
+            primary.AddClaim(new Claim(
+                Security.EmailVerificationGate.VerifiedClaim, check.EmailVerified ? "true" : "false"));
         }
     }
 
