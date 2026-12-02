@@ -12,6 +12,7 @@ import { useAuthStore } from '../stores/authStore';
 import { useCelebrationStore } from '../stores/celebrationStore';
 import { useWaiverStore } from '../stores/waiverStore';
 import { BadgeCelebrationModal, EnvBanner, WaiverAcceptanceModal } from '../components';
+import { headerBackButtonOptions } from '../components/HeaderBackButton';
 import { useBadgeCelebration } from '../hooks';
 import {
   registerForPushNotificationsAsync,
@@ -298,6 +299,7 @@ function RootLayoutContent() {
             backgroundColor: colors.bg.darkest,
           },
           headerBackTitle: 'Back',
+          ...headerBackButtonOptions,
         }}
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -332,7 +334,9 @@ function RootLayoutContent() {
         <Stack.Screen name="tournaments/[id]/manage/admins" options={{ title: 'Admins' }} />
         <Stack.Screen name="tournaments/[id]/manage/standings" options={{ title: 'Manage Standings' }} />
         <Stack.Screen name="tournaments/[id]/manage/audit" options={{ title: 'Audit Log' }} />
+        {/* admin and settings are nested stacks; this stack draws their only header */}
         <Stack.Screen name="admin" options={{ title: 'Admin Panel' }} />
+        <Stack.Screen name="settings" options={{ title: 'Change Password' }} />
       </Stack>
     </View>
   );
