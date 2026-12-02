@@ -1253,6 +1253,15 @@ export interface ChangePasswordRequest {
   newPassword: string;
 }
 
+// Change password response
+// Changing the password signs the account out everywhere; `token` is a fresh
+// login token for the device that made the change, to be saved in place of
+// the old one. Optional because a server that predates it sends only `message`.
+export interface ChangePasswordResponse {
+  message: string;
+  token?: string;
+}
+
 // Forgot password request
 export interface ForgotPasswordRequest {
   email: string;

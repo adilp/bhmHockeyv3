@@ -8,6 +8,7 @@ const mockLogin = jest.fn();
 const mockRegister = jest.fn();
 const mockLogout = jest.fn();
 const mockGetCurrentUser = jest.fn();
+const mockChangePassword = jest.fn();
 const mockGetToken = jest.fn();
 const mockRemoveToken = jest.fn();
 
@@ -18,6 +19,7 @@ jest.mock('@bhmhockey/api-client', () => ({
     register: mockRegister,
     logout: mockLogout,
     getCurrentUser: mockGetCurrentUser,
+    changePassword: mockChangePassword,
   },
   authStorage: {
     getToken: mockGetToken,
@@ -157,6 +159,48 @@ describe('authStore', () => {
 
       // State won't be cleared if logout throws before set() is called
       // This is acceptable - the real authService.logout handles errors
+    });
+  });
+
+  // The server signs the account out everywhere on a password change and hands
+  // back a fresh token, which the API client saves. From the store's point of
+  // view nothing about who is signed in has changed.
+  describe('changePassword', () => {
+    const request = { currentPassword: 'old-password', newPassword: 'new-password' };
+
+    beforeEach(() => {
+      useAuthStore.setState({ user: mockUser as any, isAuthenticated: true, isLoading: false });
+    });
+
+    it('passes both passwords to the API client', async () => {
+      mockChangePassword.mockResolvedValue(undefined);
+
+      await useAuthStore.getState().changePassword(request);
+
+      expect(mockChangePassword).toHaveBeenCalledWith(request);
+    });
+
+    it('keeps the user signed in on success', async () => {
+      mockChangePassword.mockResolvedValue(undefined);
+
+      await useAuthStore.getState().changePassword(request);
+
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      expect(useAuthStore.getState().user).toEqual(mockUser);
+      expect(mockRemoveToken).not.toHaveBeenCalled();
+      expect(mockLogout).not.toHaveBeenCalled();
+    });
+
+    it('keeps the user signed in and surfaces the message when the current password is wrong', async () => {
+      // The API client rejects with a plain ApiError, not an Error instance
+      const refusal = { message: 'Current password is incorrect', statusCode: 400 };
+      mockChangePassword.mockRejectedValue(refusal);
+
+      await expect(useAuthStore.getState().changePassword(request)).rejects.toEqual(refusal);
+
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      expect(useAuthStore.getState().user).toEqual(mockUser);
+      expect(mockRemoveToken).not.toHaveBeenCalled();
     });
   });
 

@@ -4,13 +4,14 @@ import type {
   AuthResponse,
   User,
   ChangePasswordRequest,
+  ChangePasswordResponse,
   ForgotPasswordRequest,
   ForgotPasswordResponse,
   PasswordResetRequest,
   ConfirmPasswordResetRequest,
   PasswordResetMessageResponse,
 } from '@bhmhockey/shared';
-import { apiClient } from '../client';
+import { apiClient, withTokenRotation } from '../client';
 import { authStorage } from '../storage/auth';
 
 /**
@@ -75,10 +76,24 @@ export const authService = {
   },
 
   /**
-   * Change password for the current user
+   * Change password for the current user.
+   *
+   * The server ends every earlier login token when the password changes,
+   * including the one this request was sent with, and returns a fresh one.
+   * Saving it here is what keeps this device signed in. (A server that
+   * predates this sends no token; the saved one is then still good.)
    */
   async changePassword(data: ChangePasswordRequest): Promise<void> {
-    await apiClient.instance.post('/auth/change-password', data);
+    await withTokenRotation(async () => {
+      const response = await apiClient.instance.post<ChangePasswordResponse>(
+        '/auth/change-password',
+        data
+      );
+      const token = response?.data?.token;
+      if (typeof token === 'string' && token.length > 0) {
+        await authStorage.setToken(token);
+      }
+    });
   },
 
   /**

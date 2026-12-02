@@ -10,11 +10,13 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { authService } from '@bhmhockey/api-client';
+import { useAuthStore } from '../../stores/authStore';
+import { getErrorMessage } from '../../stores/eventStore';
 import { colors, spacing, radius } from '../../theme';
 
 export default function ChangePasswordScreen() {
   const router = useRouter();
+  const changePassword = useAuthStore((state) => state.changePassword);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -40,17 +42,26 @@ export default function ChangePasswordScreen() {
 
     try {
       setIsLoading(true);
-      await authService.changePassword({
+      await changePassword({
         currentPassword,
         newPassword,
       });
-      Alert.alert('Success', 'Password changed successfully', [
-        { text: 'OK', onPress: () => router.back() },
-      ]);
-    } catch (error: any) {
+      Alert.alert(
+        'Success',
+        'Password changed successfully. Your other devices have been signed out.',
+        [{ text: 'OK', onPress: () => router.back() }]
+      );
+    } catch (error: unknown) {
+      // The API client rejects with a plain ApiError ({ message, statusCode }),
+      // so the server's message ("Current password is incorrect") is on .message
+      const statusCode = (error as { statusCode?: unknown } | null)?.statusCode;
+      if (statusCode === 401) {
+        // The session itself is over; the API client has already sent the user
+        // to the login screen, so an alert here would only sit on top of it
+        return;
+      }
       console.error('Change password failed:', error);
-      const message = error?.response?.data?.message || 'Failed to change password';
-      Alert.alert('Error', message);
+      Alert.alert('Error', getErrorMessage(error, 'Failed to change password'));
     } finally {
       setIsLoading(false);
     }

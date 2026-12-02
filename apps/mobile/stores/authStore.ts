@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { authService, authStorage } from '@bhmhockey/api-client';
-import type { User, LoginRequest, RegisterRequest } from '@bhmhockey/shared';
+import type { User, LoginRequest, RegisterRequest, ChangePasswordRequest } from '@bhmhockey/shared';
 
 interface AuthState {
   user: User | null;
@@ -16,6 +16,12 @@ interface AuthState {
   login: (credentials: LoginRequest) => Promise<void>;
   register: (data: RegisterRequest) => Promise<void>;
   logout: () => Promise<void>;
+  /**
+   * Changes the password. Every other device is signed out; this one stays
+   * signed in on the fresh token the server returns (saved by the API client).
+   * Rejects with the server's `ApiError` (e.g. wrong current password).
+   */
+  changePassword: (data: ChangePasswordRequest) => Promise<void>;
   /** `quiet` re-checks without switching the launch screen back to its spinner. */
   checkAuth: (options?: { quiet?: boolean }) => Promise<void>;
   /** Drop the saved login without calling the server (which may be unreachable). */
@@ -67,6 +73,12 @@ export const useAuthStore = create<AuthState>((set) => ({
       isAuthenticated: false,
       isServerUnreachable: false
     });
+  },
+
+  changePassword: async (data: ChangePasswordRequest) => {
+    // Deliberately no state change: the user and their signed-in status are
+    // the same before and after, only the saved token is swapped underneath.
+    await authService.changePassword(data);
   },
 
   checkAuth: async (options) => {
