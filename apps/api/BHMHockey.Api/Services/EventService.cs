@@ -2205,6 +2205,9 @@ public class EventService : IEventService
     /// <summary>
     /// Search for users that can be added to an event's waitlist (organizer only).
     /// Returns users matching the query by first name or last name, excluding those already registered.
+    /// An email matches only when the query is the complete address, and every email in the
+    /// result is masked (<see cref="EmailMasker"/>): any organizer can reach this search, so it
+    /// must not hand out other users' addresses.
     /// </summary>
     public async Task<List<UserSearchResultDto>> SearchUsersForEventAsync(Guid eventId, Guid organizerId, string query)
     {
@@ -2229,12 +2232,16 @@ public class EventService : IEventService
         // Exclude ghost players - they are placeholders for non-app users - and
         // deleted accounts, which can't log in and must not land on a roster
         var queryLower = query.ToLower();
+        // Names match by fragment; an email only as the whole address (case-insensitive),
+        // so the search cannot be used to walk through addresses a piece at a time
+        var emailQuery = query.Trim().ToLower();
         var users = await _context.Users
             .Where(u =>
                 !u.IsGhostPlayer &&
                 u.IsActive &&
                 (u.FirstName.ToLower().Contains(queryLower) ||
-                 u.LastName.ToLower().Contains(queryLower)) &&
+                 u.LastName.ToLower().Contains(queryLower) ||
+                 u.Email.ToLower() == emailQuery) &&
                 !registeredUserIds.Contains(u.Id))
             .OrderBy(u => u.LastName)
             .ThenBy(u => u.FirstName)
@@ -2249,7 +2256,8 @@ public class EventService : IEventService
             })
             .ToListAsync();
 
-        return users;
+        // Same DTO shape; the address itself never leaves the server
+        return users.Select(u => u with { Email = EmailMasker.MaskEmail(u.Email) }).ToList();
     }
 
     /// <summary>
