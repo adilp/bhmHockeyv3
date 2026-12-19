@@ -88,11 +88,38 @@ public class PasswordResetService : IPasswordResetService
             // Nobody to reset. A deleted account lands here too: it is not
             // restored and gets no link - it reads as "no account", and signing
             // up again is what sends its owner the restore email.
+            //
+            // The one exception is a restore already under way: sign-up sent the
+            // restore email, and the app's "Send a new email" on that screen
+            // comes through here. That person gets the restore email again, not
+            // a note saying the account they are bringing back does not exist.
+            var beingRestored = await FindAccountBeingRestoredAsync(normalized);
+            if (beingRestored != null)
+            {
+                await IssueAsync(beingRestored, restoresAccount: true);
+                return;
+            }
+
             await SendNoAccountNoticeAsync(typed, normalized);
             return;
         }
 
         await IssueAsync(user, restoresAccount: false);
+    }
+
+    /// <summary>
+    /// The deleted account with this address, but only while a restore email
+    /// sent by sign-up is still usable. Forgot Password alone never starts one.
+    /// </summary>
+    private async Task<User?> FindAccountBeingRestoredAsync(string normalized)
+    {
+        var now = DateTime.UtcNow;
+        return await _context.PasswordResetTokens
+            .Where(t => t.RestoresAccount && t.UsedAt == null && t.InvalidatedAt == null && t.ExpiresAt > now
+                && t.User.Email.ToLower() == normalized && !t.User.IsActive && !t.User.IsGhostPlayer)
+            .OrderByDescending(t => t.CreatedAt)
+            .Select(t => t.User)
+            .FirstOrDefaultAsync();
     }
 
     /// <summary>

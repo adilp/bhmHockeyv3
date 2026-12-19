@@ -676,6 +676,35 @@ public class EmailConfirmationPipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task SendANewEmail_WhileBringingAnAccountBack_SendsTheRestoreEmailAgain_NotTheNoAccountNote()
+    {
+        var deleted = await ADeletedAccount();
+        (await SignUp(deleted.Email)).StatusCode.Should().Be(HttpStatusCode.BadRequest); // starts the restore
+        var firstCode = CodeIn(LatestEmailTo(deleted.Email));
+        var sentBefore = _factory.Emails.Messages.Count;
+
+        // What the app's "Send a new email" does on the code screen
+        (await Send(HttpMethod.Post, "/api/auth/password-reset/request", body: new { email = deleted.Email }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        _factory.Emails.Messages.Count.Should().Be(sentBefore + 1);
+        var again = _factory.Emails.Messages.Last();
+        again.Subject.Should().NotBe(PasswordResetService.NoAccountNoticeSubject);
+        again.Text.Should().Contain("bring that account back");
+
+        // The new email's code brings the account back; the old one is retired
+        var newCode = CodeIn(again.Text);
+        (await Send(HttpMethod.Post, "/api/auth/password-reset/confirm",
+            body: new { email = deleted.Email, code = firstCode == newCode ? "000000" : firstCode, newPassword = "BrandNew1!-Skate" }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Send(HttpMethod.Post, "/api/auth/password-reset/confirm",
+            body: new { email = deleted.Email, code = newCode, newPassword = "BrandNew1!-Skate" }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = await _factory.WithDatabase(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == deleted.Id));
+        stored.IsActive.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task RepeatedSignUps_WithADeletedAccountsEmail_CannotFloodItsInbox()
     {
         var deleted = await ADeletedAccount();

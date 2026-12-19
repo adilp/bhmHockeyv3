@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using BHMHockey.Api.Controllers;
 using BHMHockey.Api.Models.Entities;
+using BHMHockey.Api.Security;
 using BHMHockey.Api.Services;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
@@ -165,19 +166,20 @@ public class NoAccountNoticePipelineTests : IDisposable
     }
 
     [Fact]
-    public async Task OnlyTwentyNotesAnHourGoOut_WhoeverTheyAreFor_AndRealResetsAreUnaffected()
+    public async Task OnlyAFewNotesAnHourGoOut_WhoeverTheyAreFor_AndRealResetsAreUnaffected()
     {
+        const int cap = NoAccountNoticeSettings.DefaultMaxNoticesPerHour;
         var real = await ARealAccount();
         var usual = await AskToReset("nobody-0@example.test");
 
-        for (var i = 1; i < 25; i++)
+        for (var i = 1; i < cap + 5; i++)
         {
             ShouldBeIdentical(usual, await AskToReset($"nobody-{i}@example.test"));
         }
 
-        Notes.Should().HaveCount(20);
+        Notes.Should().HaveCount(cap);
         Notes.Select(n => n.To).Should().OnlyHaveUniqueItems();
-        Notes.Should().NotContain(n => n.To == "nobody-20@example.test");
+        Notes.Should().NotContain(n => n.To == $"nobody-{cap}@example.test");
 
         // The cap is on notes to strangers only
         ShouldBeIdentical(usual, await AskToReset(real));

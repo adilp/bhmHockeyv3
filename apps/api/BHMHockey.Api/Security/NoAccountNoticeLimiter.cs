@@ -11,7 +11,7 @@ namespace BHMHockey.Api.Security;
 public static class NoAccountNoticeSettings
 {
     public const int DefaultHoursBetweenNoticesPerAddress = 24;
-    public const int DefaultMaxNoticesPerHour = 20;
+    public const int DefaultMaxNoticesPerHour = 5;
 
     /// <summary>One address gets at most one notice in this many hours. Below 1 means the default.</summary>
     public static TimeSpan IntervalPerAddress(IConfiguration configuration) =>
@@ -81,7 +81,9 @@ public interface INoAccountNoticeLimiter
 /// who have never heard of BHM Hockey.
 ///
 ///  1. One address: one notice per 24 hours.
-///  2. All addresses together: 20 notices in any one hour.
+///  2. All addresses together: 5 notices in any one hour. Real need is a
+///     handful a week; the cap is what a stranger with a list of addresses
+///     could make the server send, and bounces count against the sender.
 ///
 /// In memory and per process, like <see cref="LoginThrottle"/>: the app runs as
 /// one instance, and a restart forgetting the counts is acceptable. Nothing
@@ -92,7 +94,7 @@ public sealed class NoAccountNoticeLimiter : INoAccountNoticeLimiter
 {
     /// <summary>
     /// Memory bound. The two limits together keep the table far below this
-    /// (20 an hour for 24 hours is 480); it only matters if they are configured
+    /// (5 an hour for 24 hours is 120); it only matters if they are configured
     /// much looser, and then a full table refuses rather than forgets.
     /// </summary>
     public const int MaxTrackedAddresses = 10000;

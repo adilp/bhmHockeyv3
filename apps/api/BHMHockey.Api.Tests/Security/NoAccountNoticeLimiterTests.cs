@@ -70,18 +70,19 @@ public class NoAccountNoticeLimiterTests
     // ---- all addresses together ----------------------------------------------
 
     [Fact]
-    public void TwentyNoticesAnHour_AcrossAllAddresses_ThenNoMore()
+    public void AFewNoticesAnHour_AcrossAllAddresses_ThenNoMore()
     {
+        const int cap = NoAccountNoticeSettings.DefaultMaxNoticesPerHour;
         var limiter = Limiter();
 
-        for (var i = 0; i < 20; i++)
+        for (var i = 0; i < cap; i++)
         {
             limiter.Begin(Someone(i)).Should().Be(NoAccountNoticeDecision.Send, $"notice {i + 1} is under the cap");
         }
 
-        limiter.Begin(Someone(20)).Should().Be(NoAccountNoticeDecision.HourlyCapReached);
+        limiter.Begin(Someone(cap)).Should().Be(NoAccountNoticeDecision.HourlyCapReached);
         // An address refused by the cap was not sent anything, so it is not remembered
-        limiter.TrackedAddresses.Should().Be(20);
+        limiter.TrackedAddresses.Should().Be(cap);
     }
 
     [Fact]
@@ -148,9 +149,9 @@ public class NoAccountNoticeLimiterTests
             .AddInMemoryCollection(new Dictionary<string, string?> { [HoursKey] = value, [CapKey] = value })
             .Build();
 
-        NoAccountNoticeSettings.MaxPerHour(settings).Should().Be(20);
+        NoAccountNoticeSettings.MaxPerHour(settings).Should().Be(5);
         NoAccountNoticeSettings.IntervalPerAddress(settings).Should().Be(TimeSpan.FromHours(24));
-        NoAccountNoticeSettings.MaxPerHour(configured).Should().Be(20);
+        NoAccountNoticeSettings.MaxPerHour(configured).Should().Be(5);
         NoAccountNoticeSettings.IntervalPerAddress(configured).Should().Be(TimeSpan.FromHours(24));
     }
 
