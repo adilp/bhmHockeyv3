@@ -53,7 +53,7 @@ dotnet run --project BHMHockey.Api             # Run API directly
 - Never authorize from the role inside a token, and keep reading roles through the principal so this keeps working
 - Valid roles: `"Player"`, `"Organizer"`, `"Admin"`
 - Only Organizer/Admin can create events and organizations (an event under an organization also needs org-admin rights - see Authorization)
-- Only Admin can access admin panel endpoints (`/auth/admin/*`)
+- Only Admin can access admin panel endpoints (`/auth/admin/*`), except `test-email`, `client-address` and `confirm-email`, which organization admins can use too
 
 ### Sessions (login tokens can be ended)
 Installed apps cannot be force-updated, cannot refresh a token, and answer ANY 401 by deleting their saved login. That shapes everything here:
@@ -89,6 +89,7 @@ When adding fields to `User` entity, update ALL `UserDto` creation sites:
 - The gate reads an `email_verified` claim that `SessionTokenValidation` adds from the cached account state, so anything that sets `EmailVerifiedAt` must call `IAccountSessionService.Evict(userId)`.
 - Confirming: `POST /api/auth/email-verification/confirm` (code, signed in), or the emailed link - `GET .../confirm?token=` only shows a page with a button, and `POST .../confirm-link` (the button) confirms. Opening the link must never confirm by itself: mail scanners follow links. Completing an email password reset also confirms the address.
 - `emailVerified` is sent on the sign-up and login responses' user and `GET /users/me`, via `AccountUserDto` (same rule as `mustChangePassword`: never on `UserDto`).
+- **Confirming by hand:** `POST /api/auth/admin/confirm-email` with `{ "email": "..." }` marks one account confirmed, for a person whose mail provider never delivers the email. Open to app admins and organization admins (like the email test). The account is named by its exact address - there is no search - and the reply says how many confirmation emails the server tried to send it and when (`confirmationEmailsAttempted`, `lastConfirmationEmailAt`), which is the quickest way to tell "never sent" from "sent but not delivered". 404 when no account uses the address (usually a typo at sign-up), 400 for a deleted account or the caller's own. Each use is logged with the admin's id.
 - Codes and link tokens are stored only as hashes (`Security/OneTimeCodes.cs`); a code allows 5 guesses, claimed atomically; a newer email invalidates older ones; 3 emails per 15 minutes per account.
 - Settings (`EmailVerification` section): `Required` (default `true`; `EmailVerification__Required=false` switches the gate and the emails off and lets sign-up reactivate deleted accounts directly - the escape hatch when email delivery is down, since otherwise no new account can get going), `ExpiryMinutes` (1440), `LinkBaseUrl` (this API's own `/api/auth/email-verification/confirm`).
 - Tests: service tests pass `TestSecurity.VerificationOff()`; the rules themselves are tested through the real pipeline in `Pipeline/EmailConfirmationPipelineTests.cs` (`SessionApiFactory.RequireEmailConfirmation`).

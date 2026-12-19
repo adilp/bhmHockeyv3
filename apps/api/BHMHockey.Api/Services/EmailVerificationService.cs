@@ -34,7 +34,31 @@ public interface IEmailVerificationService
 
     /// <summary>Confirms with the token from the emailed link. False when it is invalid, used or expired.</summary>
     Task<bool> ConfirmLinkAsync(string? token);
+
+    /// <summary>
+    /// An admin vouches for the address on one account, named by its exact
+    /// email address, when the email never reached the person. The caller has
+    /// already been checked to be an admin; this never confirms the admin's
+    /// own account.
+    /// </summary>
+    Task<AdminEmailConfirmation> ConfirmByAdminAsync(string? email, Guid adminUserId);
 }
+
+public enum AdminEmailConfirmationOutcome
+{
+    Confirmed,
+    AlreadyConfirmed,
+    NotFound,
+    AccountDeleted,
+    OwnAccount
+}
+
+/// <param name="ConfirmationEmailsAttempted">Confirmation emails the server tried to send to this account, ever.</param>
+public record AdminEmailConfirmation(
+    AdminEmailConfirmationOutcome Outcome,
+    DateTime? AccountCreatedAt = null,
+    int ConfirmationEmailsAttempted = 0,
+    DateTime? LastConfirmationEmailAt = null);
 
 /// <summary>
 /// Proof that the email address on an account belongs to the person using it.
@@ -236,6 +260,66 @@ public class EmailVerificationService : IEmailVerificationService
 
         await MarkVerifiedAsync(row.User, row, now);
         return true;
+    }
+
+    public async Task<AdminEmailConfirmation> ConfirmByAdminAsync(string? email, Guid adminUserId)
+    {
+        var normalized = (email ?? string.Empty).Trim().ToLower();
+        if (normalized.Length == 0 || normalized.Length > 320)
+        {
+            return new AdminEmailConfirmation(AdminEmailConfirmationOutcome.NotFound);
+        }
+
+        var user = await _context.Users
+            .FirstOrDefaultAsync(u => u.Email.ToLower() == normalized && !u.IsGhostPlayer);
+        if (user == null)
+        {
+            _logger.LogWarning("Admin {AdminId} tried to confirm an address no account uses", adminUserId);
+            return new AdminEmailConfirmation(AdminEmailConfirmationOutcome.NotFound);
+        }
+
+        var emails = await _context.EmailVerificationTokens
+            .Where(t => t.UserId == user.Id)
+            .Select(t => t.CreatedAt)
+            .ToListAsync();
+        AdminEmailConfirmation Result(AdminEmailConfirmationOutcome outcome) => new(
+            outcome, user.CreatedAt, emails.Count, emails.Count == 0 ? null : emails.Max());
+
+        if (!user.IsActive)
+        {
+            _logger.LogWarning("Admin {AdminId} tried to confirm deleted account {UserId}", adminUserId, user.Id);
+            return Result(AdminEmailConfirmationOutcome.AccountDeleted);
+        }
+
+        if (user.Id == adminUserId)
+        {
+            _logger.LogWarning("Admin {AdminId} tried to confirm their own address", adminUserId);
+            return Result(AdminEmailConfirmationOutcome.OwnAccount);
+        }
+
+        if (user.EmailVerifiedAt != null)
+        {
+            return Result(AdminEmailConfirmationOutcome.AlreadyConfirmed);
+        }
+
+        var now = DateTime.UtcNow;
+        user.EmailVerifiedAt = now;
+        user.UpdatedAt = now;
+
+        // The emails already sent have nothing left to confirm
+        var outstanding = await _context.EmailVerificationTokens
+            .Where(t => t.UserId == user.Id && t.UsedAt == null && t.InvalidatedAt == null)
+            .ToListAsync();
+        foreach (var row in outstanding)
+        {
+            row.InvalidatedAt = now;
+        }
+
+        await _context.SaveChangesAsync();
+        // The gate reads the cached account state; make it see this at once
+        _sessions.Evict(user.Id);
+        _logger.LogWarning("Email address confirmed for user {UserId} by admin {AdminId}, without the email", user.Id, adminUserId);
+        return Result(AdminEmailConfirmationOutcome.Confirmed);
     }
 
     private async Task<EmailVerificationToken?> FindByLinkTokenAsync(string? token)
