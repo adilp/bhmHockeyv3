@@ -102,3 +102,16 @@ public record PasswordResetMessageResponse(string Message);
 public record ConfirmEmailRequest(string Code);
 
 public record EmailVerificationResponse(string Message, bool EmailVerified);
+
+/// <summary>The exact email address of the account an admin is vouching for.</summary>
+public record AdminConfirmEmailRequest(string? Email);
+
+/// <param name="ConfirmationEmailsAttempted">Confirmation emails the server tried to send to this account, ever.</param>
+public record AdminConfirmEmailResponse(
+    bool EmailVerified,
+    bool AlreadyConfirmed,
+    DateTime AccountCreatedAt,
+    int ConfirmationEmailsAttempted,
+    DateTime? LastConfirmationEmailAt,
+    string Message
+);

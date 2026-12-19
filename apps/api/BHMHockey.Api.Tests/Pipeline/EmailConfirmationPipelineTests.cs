@@ -428,6 +428,155 @@ public class EmailConfirmationPipelineTests : IDisposable
 
     #endregion
 
+    #region An admin confirms an address by hand
+
+    private const string AdminConfirm = "/api/auth/admin/confirm-email";
+
+    private async Task<Account> AnOrganizationAdmin()
+    {
+        var admin = await Register();
+        await Confirm(admin);
+        await _factory.WithDatabase(async db =>
+        {
+            var organization = new BHMHockey.Api.Models.Entities.Organization { Name = "Test Club", CreatorId = admin.Id };
+            db.Organizations.Add(organization);
+            db.OrganizationAdmins.Add(new BHMHockey.Api.Models.Entities.OrganizationAdmin
+            {
+                OrganizationId = organization.Id,
+                UserId = admin.Id
+            });
+            await db.SaveChangesAsync();
+        });
+        return admin;
+    }
+
+    [Fact]
+    public async Task AnOrganizationAdmin_CanConfirmAnAccount_ThatNeverGotItsEmail()
+    {
+        var admin = await AnOrganizationAdmin();
+        var stuck = await Register();
+        (await TryToJoinAGame(stuck.Token)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // Capitals and stray spaces must not matter, as at login
+        var response = await Send(HttpMethod.Post, AdminConfirm, admin.Token, new { email = $"  {stuck.Email.ToUpperInvariant()} " });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var json = await Json(response);
+        json.GetProperty("emailVerified").GetBoolean().Should().BeTrue();
+        json.GetProperty("alreadyConfirmed").GetBoolean().Should().BeFalse();
+        json.GetProperty("confirmationEmailsAttempted").GetInt32().Should().Be(1);
+        json.GetProperty("lastConfirmationEmailAt").ValueKind.Should().Be(JsonValueKind.String);
+
+        // Takes effect at once, on the token the person already has
+        (await MeSaysVerified(stuck.Token)).Should().BeTrue();
+        (await TryToJoinAGame(stuck.Token)).StatusCode.Should().NotBe(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task ConfirmingByHand_Twice_SaysItWasAlreadyDone()
+    {
+        var admin = await AnOrganizationAdmin();
+        var stuck = await Register();
+        (await Send(HttpMethod.Post, AdminConfirm, admin.Token, new { email = stuck.Email })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var again = await Send(HttpMethod.Post, AdminConfirm, admin.Token, new { email = stuck.Email });
+
+        again.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Json(again)).GetProperty("alreadyConfirmed").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SomeoneWhoIsNotAnAdmin_CannotConfirmAnyone()
+    {
+        var player = await Register();
+        await Confirm(player);
+        var stuck = await Register();
+
+        var response = await Send(HttpMethod.Post, AdminConfirm, player.Token, new { email = stuck.Email });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await MeSaysVerified(stuck.Token)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AnUnconfirmedAccount_CannotConfirmItself_OrAnyoneElse()
+    {
+        var stuck = await Register();
+        var other = await Register();
+
+        (await Send(HttpMethod.Post, AdminConfirm, stuck.Token, new { email = stuck.Email })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Send(HttpMethod.Post, AdminConfirm, stuck.Token, new { email = other.Email })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Send(HttpMethod.Post, AdminConfirm, body: new { email = other.Email })).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        (await MeSaysVerified(stuck.Token)).Should().BeFalse();
+        (await MeSaysVerified(other.Token)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AnAdmin_CannotConfirmTheirOwnAddressByHand()
+    {
+        // An admin added to an organization before confirming their own email
+        var admin = await Register();
+        await _factory.WithDatabase(async db =>
+        {
+            var organization = new BHMHockey.Api.Models.Entities.Organization { Name = "Test Club", CreatorId = admin.Id };
+            db.Organizations.Add(organization);
+            db.OrganizationAdmins.Add(new BHMHockey.Api.Models.Entities.OrganizationAdmin { OrganizationId = organization.Id, UserId = admin.Id });
+            await db.SaveChangesAsync();
+        });
+
+        var response = await Send(HttpMethod.Post, AdminConfirm, admin.Token, new { email = admin.Email });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Message(response)).Should().Contain("your own");
+        (await MeSaysVerified(admin.Token)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AnAddressNoAccountUses_IsA404_WithAMessage()
+    {
+        var admin = await AnOrganizationAdmin();
+
+        foreach (var email in new[] { "nobody@example.test", "", "   " })
+        {
+            var response = await Send(HttpMethod.Post, AdminConfirm, admin.Token, new { email });
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await Message(response)).Should().Contain("No account uses that email address");
+        }
+    }
+
+    [Fact]
+    public async Task ADeletedAccount_IsNotConfirmedOrRestoredByHand()
+    {
+        var admin = await AnOrganizationAdmin();
+        var deleted = await ADeletedAccount();
+
+        var response = await Send(HttpMethod.Post, AdminConfirm, admin.Token, new { email = deleted.Email });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var stored = await _factory.WithDatabase(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == deleted.Id));
+        stored.IsActive.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AfterConfirmingByHand_TheCodeAndLinkAlreadySent_ConfirmNothingMore()
+    {
+        var admin = await AnOrganizationAdmin();
+        var stuck = await Register();
+        var emailText = LatestEmailTo(stuck.Email);
+        (await Send(HttpMethod.Post, AdminConfirm, admin.Token, new { email = stuck.Email })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var live = await _factory.WithDatabase(db => db.EmailVerificationTokens
+            .CountAsync(t => t.UserId == stuck.Id && t.UsedAt == null && t.InvalidatedAt == null));
+        live.Should().Be(0);
+
+        // The page behind the old link reports it as spent rather than erroring
+        var page = await _client.GetAsync($"/api/auth/email-verification/confirm?token={Uri.EscapeDataString(LinkTokenIn(emailText))}");
+        page.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    #endregion
+
     #region A deleted account comes back only by email
 
     private async Task<Account> ADeletedAccount()

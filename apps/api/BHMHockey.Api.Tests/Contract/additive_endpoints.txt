@@ -1,5 +1,6 @@
 POST /api/Auth/logout | auth[Authorize] | params() | returns IActionResult
 GET /api/auth/admin/client-address | auth[Authorize] | params() | returns ClientAddressResponse{determined:Boolean,address:String?,header:String,headerValueCount:Int32,proxyHops:Int32}
+POST /api/auth/admin/confirm-email | auth[Authorize] | params(body:request:AdminConfirmEmailRequest{email:String?}) | returns AdminConfirmEmailResponse{emailVerified:Boolean,alreadyConfirmed:Boolean,accountCreatedAt:DateTime,confirmationEmailsAttempted:Int32,lastConfirmationEmailAt:DateTime?,message:String}
 POST /api/auth/email-verification/confirm | auth[Authorize] | params(body:request:ConfirmEmailRequest{code:String}) | returns EmailVerificationResponse{message:String,emailVerified:Boolean}
 POST /api/auth/email-verification/confirm-link | auth[AllowAnonymous] | params(auto:token:String?) | returns ContentResult
 GET /api/auth/email-verification/confirm | auth[AllowAnonymous] | params(query:token:String?) | returns ContentResult
