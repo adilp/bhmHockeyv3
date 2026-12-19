@@ -40,7 +40,8 @@ public class PasswordResetHardeningTests : IDisposable
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["PasswordReset:ExpiryMinutes"] = "30" })
             .Build();
-        _sut = new PasswordResetService(_context, _email, config, Mock.Of<IAccountSessionService>(), NullLogger<PasswordResetService>.Instance, _throttle);
+        _sut = new PasswordResetService(_context, _email, config, Mock.Of<IAccountSessionService>(), NullLogger<PasswordResetService>.Instance, _throttle,
+            TestSecurity.NewNoticeLimiter(_clock));
     }
 
     public void Dispose() => _context.Dispose();

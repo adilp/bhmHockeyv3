@@ -17,6 +17,7 @@ import { colors, spacing, radius } from '../../theme';
 import {
   RESET_CODE_LENGTH,
   MIN_PASSWORD_LENGTH,
+  getMissingResetEmailHelp,
   getResetErrorMessage,
   isValidEmail,
   normalizeResetCode,
@@ -33,6 +34,10 @@ import {
  * - From "Forgot Password?" on login: enter an email, receive a link and a
  *   6-digit code, then type the code here. This is also the fallback when a
  *   link won't open.
+ *
+ * The server answers every address the same way, so someone who typed an
+ * address with no account lands on the code step like everyone else. The hint
+ * under the code field is their way out (see getMissingResetEmailHelp).
  */
 type Step = 'email' | 'code' | 'link';
 
@@ -54,6 +59,8 @@ export default function ResetPasswordScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const goToLogin = () => router.replace('/(auth)/login');
+  const goToSignUp = () => router.replace('/(auth)/register');
+  const missingEmailHelp = getMissingResetEmailHelp(alreadySent);
 
   const sendResetEmail = async () => {
     if (!isValidEmail(email)) {
@@ -201,6 +208,12 @@ export default function ResetPasswordScreen() {
                   editable={!loading}
                   allowFontScaling={false}
                 />
+                <Text style={styles.hint} allowFontScaling={false}>{missingEmailHelp.text}</Text>
+                {missingEmailHelp.offerSignUp && (
+                  <TouchableOpacity style={styles.hintAction} onPress={goToSignUp} disabled={loading}>
+                    <Text style={styles.link} allowFontScaling={false}>Sign Up</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             </>
           )}
@@ -357,6 +370,16 @@ const styles = StyleSheet.create({
     fontSize: 24,
     letterSpacing: 8,
     textAlign: 'center',
+  },
+  hint: {
+    fontSize: 13,
+    color: colors.text.muted,
+    lineHeight: 19,
+    marginTop: spacing.sm,
+  },
+  hintAction: {
+    alignSelf: 'flex-start',
+    marginTop: spacing.sm,
   },
   error: {
     color: colors.status.error,

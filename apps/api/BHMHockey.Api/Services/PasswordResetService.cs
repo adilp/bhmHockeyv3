@@ -14,10 +14,21 @@ namespace BHMHockey.Api.Services;
 /// for email clients that mangle links). Either one resets the password, once.
 /// Only hashes are stored; a request expires after PasswordReset:ExpiryMinutes;
 /// a newer request invalidates older ones so only the latest email works.
+///
+/// A request for an address nobody has an account with is answered exactly the
+/// same way, and that address is emailed a short note saying there is no
+/// account (see <see cref="SendNoAccountNoticeAsync"/>). Only whoever reads the
+/// mailbox learns anything, so the form still gives nothing away.
 /// </summary>
 public class PasswordResetService : IPasswordResetService
 {
     public const string InvalidMessage = "This reset link or code is invalid or has expired. Please request a new one.";
+
+    public const string NoAccountNoticeSubject = "No BHM Hockey account uses this email address";
+
+    // Guest players are stored with made-up addresses at this domain
+    // (EventService creates them); nothing is ever sent there
+    private const string GuestPlaceholderDomain = "placeholder.bhmhockey";
 
     // An email address gets a few tries in a window, then goes quiet - enough for
     // "I didn't get it, send again", not enough to flood someone's inbox
@@ -33,6 +44,7 @@ public class PasswordResetService : IPasswordResetService
     private readonly IAccountSessionService _sessions;
     private readonly ILogger<PasswordResetService> _logger;
     private readonly ILoginThrottle _loginThrottle;
+    private readonly INoAccountNoticeLimiter _noAccountNotices;
 
     public PasswordResetService(
         AppDbContext context,
@@ -40,7 +52,8 @@ public class PasswordResetService : IPasswordResetService
         IConfiguration configuration,
         IAccountSessionService sessions,
         ILogger<PasswordResetService> logger,
-        ILoginThrottle loginThrottle)
+        ILoginThrottle loginThrottle,
+        INoAccountNoticeLimiter noAccountNotices)
     {
         _context = context;
         _emailSender = emailSender;
@@ -48,6 +61,7 @@ public class PasswordResetService : IPasswordResetService
         _sessions = sessions;
         _logger = logger;
         _loginThrottle = loginThrottle;
+        _noAccountNotices = noAccountNotices;
     }
 
     private int ExpiryMinutes =>
@@ -60,7 +74,8 @@ public class PasswordResetService : IPasswordResetService
 
     public async Task RequestResetAsync(string email)
     {
-        var normalized = (email ?? string.Empty).Trim().ToLowerInvariant();
+        var typed = (email ?? string.Empty).Trim();
+        var normalized = typed.ToLowerInvariant();
         if (normalized.Length == 0)
         {
             return;
@@ -70,11 +85,81 @@ public class PasswordResetService : IPasswordResetService
             u.Email.ToLower() == normalized && u.IsActive && !u.IsGhostPlayer);
         if (user == null)
         {
-            _logger.LogInformation("Password reset requested for an address with no active account");
+            // Nobody to reset. A deleted account lands here too: it is not
+            // restored and gets no link - it reads as "no account", and signing
+            // up again is what sends its owner the restore email.
+            await SendNoAccountNoticeAsync(typed, normalized);
             return;
         }
 
         await IssueAsync(user, restoresAccount: false);
+    }
+
+    /// <summary>
+    /// Tells the address itself that no account uses it, so the person waiting
+    /// for a reset email that will never come finds out why. The caller answers
+    /// the same whatever happens in here.
+    ///
+    /// Anyone can type anyone's address, so this is held back hard: never to
+    /// something that is not an email address, never to a guest player's
+    /// placeholder, once per address per day and a small number per hour in all
+    /// (<see cref="NoAccountNoticeLimiter"/>). No address is written to the log.
+    /// </summary>
+    private async Task SendNoAccountNoticeAsync(string typed, string normalized)
+    {
+        if (typed.Length > SignUpValidator.MaxEmailLength || !SignUpValidator.IsValidEmail(typed))
+        {
+            _logger.LogInformation("Password reset requested for something that is not an email address; nothing sent");
+            return;
+        }
+
+        var domain = normalized[(normalized.LastIndexOf('@') + 1)..];
+        if (domain == GuestPlaceholderDomain
+            || domain.EndsWith("." + GuestPlaceholderDomain, StringComparison.Ordinal)
+            || await _context.Users.AnyAsync(u => u.Email.ToLower() == normalized && u.IsGhostPlayer))
+        {
+            _logger.LogInformation("Password reset requested for a guest player's placeholder address; nothing sent");
+            return;
+        }
+
+        switch (_noAccountNotices.Begin(normalized))
+        {
+            case NoAccountNoticeDecision.Send:
+                break;
+            case NoAccountNoticeDecision.AlreadySentToAddress:
+                _logger.LogInformation(
+                    "No-account notice held back: this address was already sent one in the last {Hours} hours",
+                    _noAccountNotices.IntervalPerAddress.TotalHours);
+                return;
+            case NoAccountNoticeDecision.HourlyCapReached:
+                _logger.LogWarning(
+                    "No-account notice held back: the limit of {MaxPerHour} an hour across all addresses is used up",
+                    _noAccountNotices.MaxPerHour);
+                return;
+            case NoAccountNoticeDecision.TooManyAddresses:
+                _logger.LogWarning(
+                    "No-account notice held back: already remembering {Max} addresses",
+                    NoAccountNoticeLimiter.MaxTrackedAddresses);
+                return;
+            default:
+                _logger.LogInformation(
+                    "No-account notice not sent: switched off (PasswordReset:MaxNoAccountNoticesPerHour is zero)");
+                return;
+        }
+
+        var (subject, text, html) = BuildNoAccountEmail();
+        try
+        {
+            await _emailSender.SendAsync(typed, subject, text, html);
+            _logger.LogInformation("No-account notice sent for a password reset request");
+        }
+        catch (Exception ex)
+        {
+            // The caller still answers as always. Only the kind of failure is
+            // logged: a mail server's error text can quote the address it refused.
+            _noAccountNotices.SendFailed(normalized);
+            _logger.LogError("No-account notice could not be sent ({ErrorType})", ex.GetType().Name);
+        }
     }
 
     public async Task RequestAccountRestoreAsync(User deletedAccount)
@@ -389,6 +474,38 @@ public class PasswordResetService : IPasswordResetService
             "<p>- BHM Hockey</p></body></html>";
 
         return (subject, text, html);
+    }
+
+    /// <summary>
+    /// For an address with no account. Deliberately carries no link, no code and
+    /// nothing about anyone: it can reach a stranger whose address was mistyped.
+    /// </summary>
+    private static (string Subject, string Text, string Html) BuildNoAccountEmail()
+    {
+        const string text =
+            "Hi,\n\n" +
+            "Someone asked to reset the BHM Hockey password for this email address, " +
+            "but no BHM Hockey account uses it. So there is no password to reset, and no reset email is coming.\n\n" +
+            "If that was you:\n" +
+            "- You may have signed up with a different email address. Try Forgot Password again with that one.\n" +
+            "- Or create an account: open the app and tap Sign Up.\n\n" +
+            "If it wasn't you, you can ignore this email - nothing has changed.\n\n" +
+            "- BHM Hockey";
+
+        const string html =
+            "<!doctype html><html><body style=\"font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1f2328;line-height:1.5;\">" +
+            "<p>Hi,</p>" +
+            "<p>Someone asked to reset the BHM Hockey password for this email address, " +
+            "but no BHM Hockey account uses it. So there is no password to reset, and no reset email is coming.</p>" +
+            "<p>If that was you:</p>" +
+            "<ul>" +
+            "<li>You may have signed up with a different email address. Try Forgot Password again with that one.</li>" +
+            "<li>Or create an account: open the app and tap Sign Up.</li>" +
+            "</ul>" +
+            "<p style=\"color:#59636e;\">If it wasn't you, you can ignore this email - nothing has changed.</p>" +
+            "<p>- BHM Hockey</p></body></html>";
+
+        return (NoAccountNoticeSubject, text, html);
     }
 
     private static (string Subject, string Text, string Html) BuildEmail(

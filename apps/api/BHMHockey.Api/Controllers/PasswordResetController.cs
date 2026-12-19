@@ -17,8 +17,12 @@ namespace BHMHockey.Api.Controllers;
 [EnableRateLimiting(LoginSecurityExtensions.AuthEndpointsPolicy)]
 public class PasswordResetController : ControllerBase
 {
+    // Shown as-is by every installed app version, for every address alike. It
+    // must not suggest that silence means "keep waiting": an address with no
+    // account is told so by email (PasswordResetService).
     public const string RequestAcknowledgement =
-        "If an account exists for that email, we've sent a link and a code to reset your password.";
+        "Check your email. If that address has an account, we've sent a link and a code to reset your password. " +
+        "If it doesn't, we've sent a note saying so.";
 
     private readonly IPasswordResetService _passwordResetService;
 
@@ -28,8 +32,9 @@ public class PasswordResetController : ControllerBase
     }
 
     /// <summary>
-    /// Email a reset link and code. Always answers the same way, whether or not
-    /// the address has an account.
+    /// Email a reset link and code - or, to an address with no account, a note
+    /// saying so. Always answers the same way, whether or not the address has
+    /// an account.
     /// </summary>
     [HttpPost("request")]
     public async Task<ActionResult<PasswordResetMessageResponse>> RequestReset([FromBody] PasswordResetRequest request)

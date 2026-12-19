@@ -649,17 +649,30 @@ public class EmailConfirmationPipelineTests : IDisposable
     }
 
     [Fact]
-    public async Task ForgotPassword_OnADeletedAccount_SendsNothing_AndRestoresNothing()
+    public async Task ForgotPassword_OnADeletedAccount_SendsOnlyTheNoAccountNote_AndRestoresNothing()
     {
         var deleted = await ADeletedAccount();
-        var sentBefore = _factory.Emails.Sent.Count;
+        var sentBefore = _factory.Emails.Messages.Count;
 
         (await Send(HttpMethod.Post, "/api/auth/password-reset/request", body: new { email = deleted.Email }))
             .StatusCode.Should().Be(HttpStatusCode.OK);
 
-        _factory.Emails.Sent.Count.Should().Be(sentBefore);
+        // One email: the same note any address without an account gets. Nothing
+        // in it can reset a password or bring the account back.
+        _factory.Emails.Messages.Count.Should().Be(sentBefore + 1);
+        var note = _factory.Emails.Messages.Last();
+        note.To.Should().Be(deleted.Email);
+        note.Subject.Should().Be(PasswordResetService.NoAccountNoticeSubject);
+        note.Text.Should().Contain("no BHM Hockey account uses it").And.Contain("Sign Up");
+        (note.Text + note.Html).Should().NotContain("token=").And.NotMatchRegex(@"\d{6}");
+
         var stored = await _factory.WithDatabase(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == deleted.Id));
         stored.IsActive.Should().BeFalse();
+        (await _factory.WithDatabase(db => db.PasswordResetTokens.CountAsync(t => t.UserId == deleted.Id))).Should().Be(0);
+
+        // Signing up again is still what sends the owner the way back in
+        (await SignUp(deleted.Email)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        LatestEmailTo(deleted.Email).Should().Contain("bring that account back");
     }
 
     [Fact]
