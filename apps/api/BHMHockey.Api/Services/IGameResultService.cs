@@ -11,8 +11,10 @@ namespace BHMHockey.Api.Services;
 ///  2. The event is not Draft/Cancelled, has been played, and is on or after
 ///     GameResultSettings.EarliestGameDate. InvalidOperationException -> 400.
 ///  3. The body is valid (Validate): schema version, route id, sides, scores equal
-///     goals per side, every scorer/assist names a line on the SAME side, stars
-///     1..3 unique, estimates text with a known qualifier. -> 400 naming the problem.
+///     goals per side (plus one for the winner of a shootout, which needs a tied
+///     goals list and is never a goal row or a player's goal), every scorer/assist
+///     names a line on the SAME side, stars 1..3 unique, estimates text with a
+///     known qualifier. -> 400 naming the problem.
 ///  4. Revision: none stored -> insert "created"; lower -> 409; equal with the
 ///     same body hash -> "unchanged" (a retry is safe); equal with another body
 ///     -> 409; higher -> lines and goals replaced whole in one transaction, "updated".

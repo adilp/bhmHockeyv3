@@ -42,6 +42,26 @@ public class AmpVisionPayloadContractTests
         GameResultService.Validate(body, body.EventId).Should().BeNull();
     }
 
+    /// <summary>
+    /// The stored hash of a body is how a re-sent result is recognized as
+    /// "unchanged". This value was computed BEFORE the shootout member existed, so a
+    /// body without one must keep hashing to it: otherwise every result already
+    /// published would answer a retry with a conflict instead of "unchanged".
+    ///
+    /// generatedAtUtc binds as the machine's local time and is hashed with its
+    /// offset, so the hash of a body as bound depends on the server's time zone
+    /// (always UTC in production). The time is put in UTC here so the pinned value
+    /// holds on every machine.
+    /// </summary>
+    [Fact]
+    public void ABodyWithoutAShootoutHashesExactlyAsItDidBeforeShootoutsExisted()
+    {
+        var body = Load();
+        body = body with { Source = body.Source with { GeneratedAtUtc = body.Source.GeneratedAtUtc.ToUniversalTime() } };
+
+        GameResultService.PayloadHash(body).Should().Be("e440d5f89baaaf590dd4020fd61ea04e017306279277b3baad5e7d5e8984399a");
+    }
+
     [Fact]
     public async Task TheExportedBodyPublishesAndReadsBack()
     {

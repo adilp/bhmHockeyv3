@@ -61,6 +61,18 @@ export interface GamePlayerLineDto {
   estimates: GameEstimates | null;
 }
 
+/**
+ * Present only for a game tied after its periods and settled by a shootout.
+ * The winner's one shootout goal is already in that side's score; it is not in
+ * `goals`, and no player line counts it (not the shooter's goals or points, not
+ * a goalie's goals against).
+ */
+export interface GameShootoutDto {
+  winner: GameTeam;
+  scorer: GamePlayerRefDto | null; // null = the shooter was not identified
+  videoOffsetSec: number | null;
+}
+
 export interface GameResultDto {
   eventId: string;
   status: 'Published';
@@ -77,6 +89,8 @@ export interface GameResultDto {
   notes: string[];
   estimateDisclaimer: string | null;
   updatedAt: string;
+  /** Null for every game not decided in a shootout, and from a server that does not send it. */
+  shootout: GameShootoutDto | null;
 }
 
 export interface PlayerSeasonLineDto {
@@ -102,6 +116,8 @@ export interface PlayerGameLogEntryDto {
   points: number | null;
   star: 1 | 2 | 3 | null;
   estimates: GameEstimates | null;
+  /** The game was decided in a shootout: "SO" beside the score. Absent from an older server: not a shootout. */
+  decidedInShootout?: boolean;
 }
 
 export interface PlayerStatsDto {
@@ -153,6 +169,8 @@ export interface GameResultSummaryDto {
   eventName: string | null;
   black: GameResultSideDto;
   white: GameResultSideDto;
+  /** The game was decided in a shootout: "SO" beside the score. Absent from an older server: not a shootout. */
+  decidedInShootout?: boolean;
 }
 
 export interface StatsVisibilityDto {

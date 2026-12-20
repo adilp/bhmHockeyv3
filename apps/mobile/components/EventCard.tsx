@@ -119,7 +119,11 @@ export function EventCard({ event, variant, onPress, result }: EventCardProps) {
       <View style={styles.priceColumn}>
         {result ? (
           <>
-            <Text style={styles.priceAmount}>{`${result.white.score}–${result.black.score}`}</Text>
+            <Text style={styles.priceAmount}>
+              {`${result.white.score}–${result.black.score}`}
+              {/* decided in a shootout: small, so the score column keeps its width */}
+              {result.decidedInShootout ? <Text style={styles.scoreSuffix}> SO</Text> : null}
+            </Text>
             <Text style={styles.priceLabel} numberOfLines={1}>
               {`${result.white.label ?? 'White'}–${result.black.label ?? 'Black'}`}
             </Text>
@@ -364,6 +368,11 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '700',
     color: colors.text.primary,
+  },
+  scoreSuffix: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.text.muted,
   },
   priceLabel: {
     fontSize: 10,

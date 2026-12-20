@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace BHMHockey.Api.Models.DTOs;
 
 // Game results, published by AMP Vision (the owner's video project) and read by
@@ -24,7 +26,29 @@ public record GameResultUpsertRequest(
     Dictionary<string, object>? Measurement,
     List<string>? Notes,
     string? EstimateDisclaimer
-);
+)
+{
+    /// <summary>
+    /// Present only for a game that was tied after its periods and settled by a
+    /// shootout; absent or null for every other game. When present:
+    ///  - teams.*.score is the FINAL score and includes one goal for the winner;
+    ///  - "goals" lists only the goals of the periods (it ends tied);
+    ///  - no player line counts it: not the shooter's goals or points, and neither
+    ///    goalie's goalsAgainst.
+    /// Never written when null, so a body without a shootout serializes, and
+    /// therefore hashes, exactly as it did before this member existed.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GameShootoutUpsertDto? Shootout { get; init; }
+}
+
+/// <summary>
+/// The deciding shot of a shootout. Winner: "black" | "white". Scorer: a player line
+/// on the winning side, or null when nobody identified him. ScorerSource:
+/// "person_click" with a scorer, otherwise null. VideoOffsetSec: whole seconds into
+/// the game's video, or null.
+/// </summary>
+public record GameShootoutUpsertDto(string? Winner, PlayerKeyRef? Scorer, string? ScorerSource, int? VideoOffsetSec);
 
 public record GameResultSourceDto(string System, string GameKey, int Revision,
     DateTime GeneratedAtUtc, string? CodeVersion);
@@ -87,7 +111,21 @@ public record GameResultDto(
     List<GamePlayerLineDto> WhiteLines,
     List<string> Notes,
     string? EstimateDisclaimer,
-    DateTime UpdatedAt);
+    DateTime UpdatedAt)
+{
+    /// <summary>
+    /// Null unless the game was decided in a shootout. The scores above already
+    /// include the winner's one shootout goal; Goals does not list it and no line
+    /// counts it. Winner (above) keeps following the final score.
+    /// </summary>
+    public GameShootoutDto? Shootout { get; init; }
+}
+
+/// <summary>Scorer is named exactly as a goal's scorer is (also when the player hid their stats); null = not identified.</summary>
+public record GameShootoutDto(
+    string Winner,                          // "Black" | "White"
+    GamePlayerRefDto? Scorer,
+    int? VideoOffsetSec);
 
 public record GameGoalDto(
     int Sequence, string Team, int? Period, int? PeriodElapsedSec,
@@ -139,7 +177,11 @@ public record PlayerGameLogEntryDto(
     string Result,                          // "W" | "L" | "T"
     int TeamScore, int OpponentScore,
     int? Goals, int? Assists, int? Points, int? Star,
-    Dictionary<string, GameEstimateDto>? Estimates);
+    Dictionary<string, GameEstimateDto>? Estimates)
+{
+    /// <summary>The game was decided in a shootout: the row says "SO" beside the score.</summary>
+    public bool DecidedInShootout { get; init; }
+}
 
 /// <summary>GET/PUT /api/users/me/stats-visibility</summary>
 public record StatsVisibilityDto(bool Hidden);
@@ -163,7 +205,11 @@ public record LeaderboardRowDto(
 
 public record GameResultSummaryDto(
     Guid EventId, DateTime EventDate, string? EventName,
-    GameResultSideDto Black, GameResultSideDto White);
+    GameResultSideDto Black, GameResultSideDto White)
+{
+    /// <summary>The game was decided in a shootout: the row says "SO" beside the score.</summary>
+    public bool DecidedInShootout { get; init; }
+}
 
 // ---------------------------------------------------------------------------
 // WRITE: POST /api/organizations/{orgId}/past-games   (organization admin only)

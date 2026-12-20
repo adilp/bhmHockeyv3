@@ -15,13 +15,16 @@ import { apiClient } from '../client';
  * screen. A 404 rejects like any error; the store reads it as "nothing yet".
  */
 export const gameResultService = {
-  /** The Results tab of a past event. */
+  /**
+   * The Results tab of a past event. A game decided in a shootout carries a
+   * `shootout` block (GameShootoutDto); it is null or absent for every other game.
+   */
   async getResult(eventId: string): Promise<unknown> {
     const response = await apiClient.instance.get(`/events/${eventId}/result`);
     return response.data;
   },
 
-  /** A player's season line, career and game log. */
+  /** A player's season line, career and game log (`decidedInShootout` on a log row marks a shootout game). */
   async getPlayerStats(userId: string, season?: string): Promise<unknown> {
     const url = season ? `/users/${userId}/stats?season=${encodeURIComponent(season)}` : `/users/${userId}/stats`;
     const response = await apiClient.instance.get(url);
@@ -49,7 +52,7 @@ export const gameResultService = {
     return response.data;
   },
 
-  /** An organization's most recent published results. */
+  /** An organization's most recent published results (`decidedInShootout` marks a shootout game). */
   async getRecentResults(orgId: string, limit = 5): Promise<unknown> {
     const response = await apiClient.instance.get(`/organizations/${orgId}/results?limit=${limit}`);
     return response.data;

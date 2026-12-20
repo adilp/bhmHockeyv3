@@ -40,6 +40,17 @@ public class GameResult
     public int? PeriodCount { get; set; }
     public int? PeriodLengthSec { get; set; }
 
+    // A game tied after its periods and settled by a shootout. All four are null
+    // for every other game. The winner's one shootout goal is already in the score
+    // above; it is not a GameGoal row and no GamePlayerLine counts it.
+    public string? ShootoutWinner { get; set; }             // "Black" | "White"
+    // The SourcePlayerKey of one of this result's own lines (lines are replaced
+    // whole with the result, so the key is the stable way to name one); null = the
+    // shooter was not identified.
+    public string? ShootoutScorerPlayerKey { get; set; }
+    public string? ShootoutScorerSource { get; set; }       // "person_click"
+    public int? ShootoutVideoOffsetSec { get; set; }
+
     public string? VideoUrl { get; set; }
     public string? VideoChaptersJson { get; set; }   // [{"label":"Period 1","offsetSec":312}]
     public string? MeasurementJson { get; set; }     // {"savesMeasured":false,...}

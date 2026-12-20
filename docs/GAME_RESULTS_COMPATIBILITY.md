@@ -134,3 +134,80 @@ route on the server before or after (a 404 both ways, unchanged).
 4. The 28 recorded GETs cover the read paths with seed data, not every write
    path; the write paths are covered by the snapshot (shape) and the zero-diff
    (behavior), not by a recorded comparison.
+
+## 6. A result decided in a shootout (added 2026-12-20)
+
+The result body may carry a `shootout` member, the recap a `shootout` block, and
+the two score lists a `decidedInShootout` flag (`docs/GAME_RESULTS_RUNBOOK.md`,
+section 9). The question here is the same as everywhere in this document: what
+does the app people already have do with it?
+
+### What is installed today
+
+| fact | evidence |
+|---|---|
+| Store build 1.0.5, runtime `1.0.0`, channel `production` | section 1 |
+| The newest over-the-air update on that channel is `01a13aa6`, published 2026-10-14, the same for iOS and Android | the public update server: `curl https://u.expo.dev/<updates.url project id> -H 'expo-runtime-version: 1.0.0' -H 'expo-platform: ios' -H 'expo-channel-name: production' -H 'expo-protocol-version: 1' -H 'accept: multipart/mixed'` (the manifest's `id` and `createdAt`); a phone shows the same id on its profile screen (`js 01a13aa6`) |
+| That update contains **no game-results code** | its bundle, fetched the way a phone fetches it (the manifest's `launchAsset` with the request header the manifest hands out), holds the strings `/registrations` (4 times) and `password-reset` (2) but none of `/result`, `stats-visibility`, `/leaderboard`, `gameResult`, `Three Stars`, `No Results Yet`: 0 each, on both platforms |
+| Why | the Results tab, player stats and leaderboard were first written on 2026-11-27 (`b5597be`) and no update has been published since 2026-10-14. The 1.0.5 embedded bundle (`dfced95`, 2026-02-26) is older still |
+
+### What an installed app shows for a shootout result
+
+**Nothing, because it shows no result at all.** No installed bundle requests
+`GET /events/{id}/result`, `/users/{id}/stats`, `/organizations/{id}/results` or
+`/organizations/{id}/leaderboard`, so no installed screen can show a score, a
+goals list, "Final", or an outcome, with or without a shootout. In particular
+**no installed screen compares the score with the goals list**: none shows
+either. Publishing a shootout result changes nothing on any phone until an app
+update ships.
+
+No response the installed app does read was touched: the only shapes that
+changed are the four game-results ones, each by an addition at the end
+(`git diff ab79a42 -- apps/api/BHMHockey.Api.Tests/Contract/additive_endpoints.txt`),
+and the 137-endpoint snapshot of the installed client is unchanged
+(`InstalledClientContractTests`).
+
+### The app code on `main` before this change (written, never published)
+
+If an update were published from `main` at `ab79a42` (the Results tab without
+the shootout change), it would get the new server's answer. That code was run
+against a shootout answer (its `utils/gameResults.ts`, taken from `ab79a42`,
+given a recap with a `shootout` block and list rows with `decidedInShootout`):
+
+- it ignores the members it does not know (`sanitizeGameResult` builds its
+  result field by field), and does not throw;
+- the Results tab shows the final score (4-3), "FINAL", the six goals of the
+  periods with the last one reading 3-3, and "Win" / "Loss" on the outcome line;
+- the lists show the final score and W / L.
+
+Everything it shows is true; what is missing is the explanation of the fourth
+goal. **Nothing in that code compares the score with the goals list either**:
+the score comes from `black.score` / `white.score`, each goal row prints its own
+`scoreAfter`, the winner is the server's `winner`, and no count of goal rows is
+shown or checked (`grep -n 'goals.length\|\.score' apps/mobile/components
+apps/mobile/app` lists every use). So the order "server first, app later" is
+safe whichever app code is on a phone. The update that carries the Results tab
+to phones should be built from a commit that includes the shootout change, so
+nobody ever sees the unexplained goal.
+
+### The server change is additive
+
+| check | result | evidence |
+|---|---|---|
+| A body without `shootout` | validates, stores and reads back as before; its stored hash is the one computed before the member existed, so a result already published still answers a retry with `unchanged` | `AmpVisionPayloadContractTests.ABodyWithoutAShootoutHashesExactlyAsItDidBeforeShootoutsExisted` (the value was taken from `ab79a42`), `GameResultShootoutTests.AnExplicitNullShootoutIsTheSameBodyAsNoShootoutAtAll`; every earlier game-result test passes unedited |
+| The same, on real PostgreSQL | the code at `ab79a42` published the synthetic result on the migrated schema; the new code then answered the identical body with `unchanged`, changed no row, and read it back with `shootout: null` | run once on a throwaway copy of a local database (PostgreSQL 14), not kept as a test |
+| Season stats, leaderboards, player profiles | come from the player lines only. Nothing derives a player's or a goalie's number from the team score: the only uses of `BlackScore` / `WhiteScore` are the recap's own score and winner, the game log's W / L / T and score, and the recent-results score | `GameResultService` (`Totals` reads `GamePlayerLine` only); `EveryPlayersAndGoaliesNumbersAreIdenticalForAShootoutResultAndTheSameResultSentAsATie` compares every linked player's season, career and game line, all four leaderboards and the whole box score for a shootout result and the same game sent as a tie; a version that charged a goalie from the team score fails it |
+| The migration `20261220185059_AddGameResultShootout` | four nullable columns on `GameResults`, no default, no index, no foreign key; nothing altered or dropped; `lock_timeout` 5 s as `AddGameResults` | the migration; rehearsed on PostgreSQL 14: with another session holding `GameResults` it gave up after 5.1 s and left no column and no history row; unblocked it applied; a second start applied nothing |
+| The SQL scripts | `docs/game-results/AddGameResultShootout.up.sql` / `.down.sql`, each applied twice on a copy at production's migration level: 4 columns and the history row appear once and go once, users and events untouched | same rehearsal |
+| The shootout rules on real PostgreSQL | all 33 tests of `GameResultShootoutTests` pass against PostgreSQL as well as the in-memory database | run once with the test class pointed at the throwaway database |
+
+### Weakest evidence
+
+1. The new Results-tab lines were not rendered: this repository still has no
+   React renderer, and nothing here was run on a phone or simulator. The texts
+   and the sanitizer are tested; the layout is not.
+2. Nothing was run against production. The migration was rehearsed on
+   PostgreSQL 14 locally (production's spec says 15); adding a nullable column
+   without a default behaves the same on both.
+3. A phone that has not taken the 2026-10-14 update runs something older, which
+   has no game-results code either (the feature did not exist before 2026-11-27).
