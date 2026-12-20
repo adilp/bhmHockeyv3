@@ -42,6 +42,18 @@ public class AmpVisionPayloadContractTests
         GameResultService.Validate(body, body.EventId).Should().BeNull();
     }
 
+    /// <summary>
+    /// The stored hash of a body is how a re-sent result is recognized as
+    /// "unchanged". This value was computed BEFORE the shootout member existed, so a
+    /// body without one must keep hashing to it: otherwise every result already
+    /// published would answer a retry with a conflict instead of "unchanged".
+    /// </summary>
+    [Fact]
+    public void ABodyWithoutAShootoutHashesExactlyAsItDidBeforeShootoutsExisted()
+    {
+        GameResultService.PayloadHash(Load()).Should().Be("85720a84cef1e525efd94b657c8b1b8266f52b0aa4d4230c1ebd45d5c51e1d82");
+    }
+
     [Fact]
     public async Task TheExportedBodyPublishesAndReadsBack()
     {

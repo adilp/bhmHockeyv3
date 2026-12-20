@@ -17,6 +17,7 @@ public class GameResultService : IGameResultService
     private const string White = "White";
     private const string PersonRuled = "person_ruled";
     private const string NotRuled = "not_ruled";
+    private const string PersonClick = "person_click";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -149,8 +150,9 @@ public class GameResultService : IGameResultService
             if (transaction != null) await transaction.CommitAsync();
 
             _logger.LogInformation(
-                "Result {Outcome} for event {EventId} ({GameKey} r{Revision}) by {UserId}: {Lines} lines, {Goals} goals",
-                outcome, eventId, request.Source.GameKey, revision, callerId, linesByKey.Count, request.Goals.Count);
+                "Result {Outcome} for event {EventId} ({GameKey} r{Revision}) by {UserId}: {Lines} lines, {Goals} goals, shootout {Shootout}",
+                outcome, eventId, request.Source.GameKey, revision, callerId, linesByKey.Count, request.Goals.Count,
+                result.ShootoutWinner ?? "none");
             return new GameResultUpsertResponse(outcome, revision, report.Unknown, report.Ghosts, report.NotRegistered);
         }
         catch
@@ -345,8 +347,34 @@ public class GameResultService : IGameResultService
                 assistsBy[a.PlayerKey!] = assistsBy.GetValueOrDefault(a.PlayerKey!) + 1;
             }
         }
-        if (black != r.Teams.Black.Score || white != r.Teams.White.Score)
-            return $"The score ({r.Teams.Black.Score}-{r.Teams.White.Score}) does not equal the goals per side ({black}-{white})";
+
+        // A shootout settles a game the periods left tied. Its one goal is in the
+        // winner's final score and nowhere else: it is not a row of the goals list,
+        // and the goals rule below keeps it out of every player's goals.
+        string? shootoutWinner = null;
+        if (r.Shootout != null)
+        {
+            shootoutWinner = NormalizeTeam(r.Shootout.Winner);
+            if (shootoutWinner == null) return "shootout.winner must be black or white";
+            if (black != white)
+                return $"A shootout decides a tied game, but the goals list is not tied ({black}-{white})";
+            if (r.Shootout.Scorer != null)
+            {
+                if (!lines.TryGetValue(r.Shootout.Scorer.PlayerKey ?? "", out var shooter))
+                    return "shootout.scorer is not a player line";
+                if (NormalizeTeam(shooter.Team) != shootoutWinner) return "shootout.scorer is on the other side";
+            }
+            if (r.Shootout.ScorerSource != null && r.Shootout.ScorerSource != PersonClick)
+                return "shootout.scorerSource must be person_click or null";
+            if (r.Shootout.VideoOffsetSec is < 0) return "shootout.videoOffsetSec cannot be negative";
+        }
+
+        var blackFinal = black + (shootoutWinner == Black ? 1 : 0);
+        var whiteFinal = white + (shootoutWinner == White ? 1 : 0);
+        if (blackFinal != r.Teams.Black.Score || whiteFinal != r.Teams.White.Score)
+            return shootoutWinner == null
+                ? $"The score ({r.Teams.Black.Score}-{r.Teams.White.Score}) does not equal the goals per side ({black}-{white})"
+                : $"The score ({r.Teams.Black.Score}-{r.Teams.White.Score}) does not equal the goals per side ({black}-{white}) plus one shootout goal for {shootoutWinner.ToLowerInvariant()}";
 
         foreach (var p in players)
         {
@@ -415,6 +443,11 @@ public class GameResultService : IGameResultService
         result.FinalScoreSource = r.FinalScoreSource;
         result.PeriodCount = r.PeriodCount;
         result.PeriodLengthSec = r.PeriodLengthSec;
+        // Set on every write, so a corrected revision without a shootout clears it
+        result.ShootoutWinner = r.Shootout == null ? null : NormalizeTeam(r.Shootout.Winner);
+        result.ShootoutScorerPlayerKey = r.Shootout?.Scorer?.PlayerKey;
+        result.ShootoutScorerSource = r.Shootout?.Scorer != null ? PersonClick : null;
+        result.ShootoutVideoOffsetSec = r.Shootout?.VideoOffsetSec;
         result.VideoUrl = r.Video?.Url;
         result.VideoChaptersJson = r.Video?.Chapters is { Count: > 0 } ch ? JsonSerializer.Serialize(ch, Json) : null;
         result.MeasurementJson = r.Measurement is { Count: > 0 } m ? JsonSerializer.Serialize(m, Json) : null;
@@ -556,7 +589,24 @@ public class GameResultService : IGameResultService
             Side(White),
             ReadJson<List<string>>(result.NotesJson) ?? new(),
             result.EstimateDisclaimer,
-            result.UpdatedAt);
+            result.UpdatedAt)
+        {
+            Shootout = ShootoutOf(result),
+        };
+    }
+
+    /// <summary>
+    /// The shootout block of a recap, or null. The shooter is named exactly as a
+    /// goal's scorer is: by the game's own line, also for a player who hid their
+    /// stats (the hide switch covers numbers, and a shootout goal adds none).
+    /// </summary>
+    private static GameShootoutDto? ShootoutOf(GameResult result)
+    {
+        if (result.ShootoutWinner != Black && result.ShootoutWinner != White) return null;
+        var shooter = result.ShootoutScorerPlayerKey == null
+            ? null
+            : result.PlayerLines.FirstOrDefault(l => l.SourcePlayerKey == result.ShootoutScorerPlayerKey);
+        return new GameShootoutDto(result.ShootoutWinner, shooter == null ? null : RefOf(shooter), result.ShootoutVideoOffsetSec);
     }
 
     private static GamePlayerRefDto RefOf(GamePlayerLine l) => new(l.UserId, l.DisplayName, l.Jersey, l.IsLoaner);
@@ -672,7 +722,10 @@ public class GameResultService : IGameResultService
                 teamScore > oppScore ? "W" : teamScore < oppScore ? "L" : "T",
                 teamScore, oppScore,
                 r.Line.Goals, r.Line.Assists, r.Line.Points, r.Line.Star,
-                ReadJson<Dictionary<string, GameEstimateDto>>(r.Line.EstimatesJson));
+                ReadJson<Dictionary<string, GameEstimateDto>>(r.Line.EstimatesJson))
+            {
+                DecidedInShootout = r.Result.ShootoutWinner != null,
+            };
         }).ToList();
 
         return new PlayerStatsDto(user.Id, user.FirstName, user.LastName, false, seasonKey,
@@ -793,7 +846,10 @@ public class GameResultService : IGameResultService
             .Take(take)
             .Select(r => new GameResultSummaryDto(r.EventId, r.Event.EventDate, r.Event.Name,
                 new GameResultSideDto(r.BlackLabel, r.BlackScore),
-                new GameResultSideDto(r.WhiteLabel, r.WhiteScore)))
+                new GameResultSideDto(r.WhiteLabel, r.WhiteScore))
+            {
+                DecidedInShootout = r.ShootoutWinner != null,
+            })
             .ToListAsync();
     }
 

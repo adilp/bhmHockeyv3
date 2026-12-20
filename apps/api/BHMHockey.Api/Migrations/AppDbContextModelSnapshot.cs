@@ -492,6 +492,21 @@ namespace BHMHockey.Api.Migrations
                     b.Property<Guid>("PublishedByUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ShootoutScorerPlayerKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ShootoutScorerSource")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<int?>("ShootoutVideoOffsetSec")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ShootoutWinner")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
                     b.Property<string>("Source")
                         .IsRequired()
                         .HasMaxLength(50)

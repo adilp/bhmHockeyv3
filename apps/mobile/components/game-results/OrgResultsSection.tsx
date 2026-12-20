@@ -44,6 +44,7 @@ function ResultRow({ r }: { r: GameResultSummaryDto }) {
           <ScoreChip label={white} score={r.white.score} dark={false} />
         </>
       )}
+      {r.decidedInShootout ? <Text style={styles.shootoutTag} allowFontScaling={false}>SO</Text> : null}
       <Ionicons name="chevron-forward" size={18} color={colors.text.muted} />
     </TouchableOpacity>
   );
@@ -127,6 +128,7 @@ const styles = StyleSheet.create({
   muted: { color: colors.text.muted, fontSize: 13 },
   resultRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm },
   date: { color: colors.text.primary, fontSize: 16, fontWeight: '600' },
+  shootoutTag: { color: colors.text.muted, fontSize: 12, fontWeight: '700' },
   chip: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm, borderWidth: 1 },
   chipDark: { backgroundColor: colors.bg.darkest, borderColor: colors.border.emphasis },
   chipLight: { backgroundColor: colors.text.primary, borderColor: colors.text.primary },

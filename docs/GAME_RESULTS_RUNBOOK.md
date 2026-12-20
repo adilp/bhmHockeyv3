@@ -191,3 +191,134 @@ change the fixture by hand.
 | `apps/api/BHMHockey.Api/Services/GameResultSettings.cs` | the owner's decisions, one constant each |
 | `apps/api/BHMHockey.Api.Tests/Contract/*` | the snapshot of the installed client's endpoints, and the reviewed additions |
 | `docs/GAME_RESULTS_COMPATIBILITY.md` | the audit |
+
+## 9. A game decided in a shootout (added 2026-12-20)
+
+A game tied after its last period can be settled by a sudden-death shootout.
+AMP Vision counts it by the NHL's rule, and the contract carries exactly that:
+the winner gets ONE goal added to its final score; the shooter gets no goal and
+no point; nobody gets an assist; the losing goalie is charged no goal against.
+`schemaVersion` stays `amp.game_result.v1`: the change is one optional member.
+
+### The request: `PUT /api/events/{eventId}/result`
+
+One new optional top-level member, absent or `null` for every other game:
+
+```json
+"shootout": {
+  "winner": "white",
+  "scorer": { "playerKey": "amp:911" },
+  "scorerSource": "person_click",
+  "videoOffsetSec": null
+}
+```
+
+| member | value |
+|---|---|
+| `winner` | `"black"` or `"white"` (required when the object is present) |
+| `scorer` | `{ "playerKey": ... }` naming a player line on the winning side, or `null` when nobody identified the shooter |
+| `scorerSource` | `"person_click"`, or `null`. Stored as `person_click` whenever there is a scorer |
+| `videoOffsetSec` | `null`, or whole seconds (0 or more) into the game's video |
+
+What the rest of the body means when `shootout` is present:
+
+- `teams.<side>.score` is the FINAL score and includes the winner's one
+  shootout goal (tied 3-3, then a shootout: 4-3);
+- `goals` lists only the goals of the periods. The shootout goal is NOT a row,
+  and the last row's `scoreAfter` is the tied score;
+- player lines leave it out: the shooter's `goals` and `points`, and both
+  goalies' `goalsAgainst`, are their numbers from the periods;
+- `periodCount` and the stars are as for any game.
+
+The same body sent again at the same revision answers `unchanged`. A corrected
+higher revision without `shootout` clears it.
+
+### Refusals (400 `{ "message" }`)
+
+| when | message |
+|---|---|
+| `winner` is not black or white (or is missing) | `shootout.winner must be black or white` |
+| the goals list is not tied | `A shootout decides a tied game, but the goals list is not tied (3-4)` (black-white, as counted) |
+| `scorer` names no player line | `shootout.scorer is not a player line` |
+| `scorer` is on the losing side | `shootout.scorer is on the other side` |
+| `scorerSource` is anything but `null` or `person_click` | `shootout.scorerSource must be person_click or null` |
+| `videoOffsetSec` is negative | `shootout.videoOffsetSec cannot be negative` |
+| the score is not the goals list plus one for the winner | `The score (3-3) does not equal the goals per side (3-3) plus one shootout goal for white` |
+| the shootout goal is in the shooter's `goals` | `Player 'amp:911': goals do not match the goals list` (the existing rule, unchanged: it is what keeps the shooter from being credited) |
+| a score one higher than the goals list and no `shootout` | `The score (3-4) does not equal the goals per side (3-3)` (unchanged) |
+
+The checks run in that order, after the existing ones for players and goals.
+The server does not check a goalie's `goalsAgainst` against anything (it never
+has): leaving the shootout goal out of it is the sender's job.
+
+### The reads
+
+`GET /api/events/{id}/result` gains `shootout`, `null` for every other game:
+
+```json
+"shootout": {
+  "winner": "White",
+  "scorer": { "userId": "...", "displayName": "...", "jersey": "11", "isLoaner": false },
+  "videoOffsetSec": null
+}
+```
+
+`winner` is `"Black"` or `"White"`. `scorer` is the same object a goal's
+`scorer` is, or `null`; like a goal's scorer it keeps the name of a player who
+hid their stats. The recap's own `winner` keeps following the final score,
+`black.score` / `white.score` are the final score, and `goals` are the goals of
+the periods.
+
+`GET /api/organizations/{orgId}/results` rows and
+`GET /api/users/{id}/stats` `gameLog` rows gain `decidedInShootout` (boolean).
+The game log's `result` stays `W` / `L` from the final score.
+
+Season lines, career lines and leaderboards do not change: they are totalled
+from the player lines, which do not count the shootout goal.
+
+### Deploying it
+
+Merging deploys (section 1). The new container applies one migration,
+`20261220185059_AddGameResultShootout`: four nullable columns on `GameResults`
+(`ShootoutWinner`, `ShootoutScorerPlayerKey`, `ShootoutScorerSource`,
+`ShootoutVideoOffsetSec`), with the same 5 s `lock_timeout` and the same
+all-or-nothing behavior as `AddGameResults`. Every stored result reads as "no
+shootout". The deploy log shows
+`Pending migrations: 1   - 20261220185059_AddGameResultShootout`.
+
+Verify without touching data: `/health` is 200, and a published game's
+`GET .../result` now carries `"shootout": null`.
+
+No phone changes: the installed app shows no results at all
+(`docs/GAME_RESULTS_COMPATIBILITY.md`, section 6). The app side ("Final/SO",
+the shootout line, "Win (SO)", "SO" in lists) ships with the over-the-air
+update that carries the Results tab.
+
+### Rolling it back
+
+As section 6, in the same order. A code rollback needs nothing else: the
+previous code runs on the new columns (it never names them; rehearsed). It
+ignores `shootout` and then refuses the body for its score (`The score (3-4)
+does not equal the goals per side (3-3)`), so a shootout game simply cannot be
+published until the new code is back.
+A shootout result already stored reads, on the old code, as its final score
+with the period goals and no shootout note.
+
+Only if the columns themselves must go: `docs/game-results/AddGameResultShootout.down.sql`
+(idempotent, one transaction; it drops the four columns and the history row and
+therefore forgets which games were decided in a shootout; scores and goals
+stay). `AddGameResultShootout.up.sql` puts them back.
+
+### What was rehearsed, and how to re-run it
+
+| what | command | result |
+|---|---|---|
+| API tests | `cd apps/api && dotnet test BHMHockey.Api.Tests` | 2,155 passed |
+| the shootout rules | `--filter GameResultShootout` | 33 passed, on the in-memory database and on PostgreSQL 14 |
+| mobile | `cd apps/mobile && npx tsc --noEmit && npx jest` | clean; 367 passed |
+| the migration and both SQL scripts | `dotnet ef database update --connection ...` on a throwaway copy of a local database, with and without another session holding `GameResults`; then each script twice | as `docs/GAME_RESULTS_COMPATIBILITY.md`, section 6 |
+
+The shootout fixture
+(`apps/api/BHMHockey.Api.Tests/Fixtures/synthetic_shootout.game_result.json`) is
+SYNTHETIC like the first one: the same invented game with the periods ending
+3-3 and white winning the shootout.

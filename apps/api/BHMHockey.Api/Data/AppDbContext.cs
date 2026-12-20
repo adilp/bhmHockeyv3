@@ -766,6 +766,9 @@ public class AppDbContext : DbContext
             entity.Property(e => e.SourceCodeVersion).HasMaxLength(64);
             entity.Property(e => e.PayloadHash).IsRequired().HasMaxLength(64);
             entity.Property(e => e.WithdrawnReason).HasMaxLength(500);
+            entity.Property(e => e.ShootoutWinner).HasMaxLength(10);
+            entity.Property(e => e.ShootoutScorerPlayerKey).HasMaxLength(64);
+            entity.Property(e => e.ShootoutScorerSource).HasMaxLength(30);
 
             entity.HasOne(e => e.Event)
                 .WithMany()

@@ -16,6 +16,7 @@ import type {
   GameResultDto,
   GameResultSideDto,
   GameResultSummaryDto,
+  GameShootoutDto,
   GameTeam,
   LeaderboardDto,
   LeaderboardRowDto,
@@ -112,6 +113,27 @@ function goal(v: unknown): GameGoalDto | null {
   };
 }
 
+/**
+ * The shootout block, or null (the screens then show an ordinary final). Its
+ * scorer is sanitized exactly as a goal's scorer is. A block the rest of the
+ * answer contradicts is malformed and dropped: the winner must be the side the
+ * server calls the winner, ahead by the one shootout goal - otherwise the tab
+ * would name one winner in the score and another in the shootout line.
+ */
+function shootout(
+  v: unknown,
+  black: GameResultSideDto,
+  white: GameResultSideDto,
+  winner: GameTeam | null
+): GameShootoutDto | null {
+  if (!isObj(v)) return null;
+  const t = team(v.winner);
+  if (!t || t !== winner) return null;
+  const [won, lost] = t === 'Black' ? [black.score, white.score] : [white.score, black.score];
+  if (won !== lost + 1) return null;
+  return { winner: t, scorer: ref(v.scorer), videoOffsetSec: nonNeg(v.videoOffsetSec) };
+}
+
 function chapter(v: unknown): VideoChapterDto | null {
   if (!isObj(v)) return null;
   const label = str(v.label);
@@ -133,12 +155,13 @@ export function sanitizeGameResult(v: unknown, expectedEventId?: string): GameRe
   if (!eventId || !black || !white) return null;
   if (expectedEventId && eventId.toLowerCase() !== expectedEventId.toLowerCase()) return null;
   if (v.status !== undefined && v.status !== 'Published') return null;
+  const winner = team(v.winner);
   return {
     eventId,
     status: 'Published',
     black,
     white,
-    winner: team(v.winner),
+    winner,
     periodCount: nonNeg(v.periodCount),
     videoUrl: httpsUrl(v.videoUrl),
     videoChapters: compact(arr(v.videoChapters).map(chapter)),
@@ -149,6 +172,8 @@ export function sanitizeGameResult(v: unknown, expectedEventId?: string): GameRe
     notes: compact(arr(v.notes).map(str)),
     estimateDisclaimer: str(v.estimateDisclaimer),
     updatedAt: str(v.updatedAt) ?? '',
+    // Missing (an older server, or a game with no shootout) and malformed both read as null
+    shootout: shootout(v.shootout, black, white, winner),
   };
 }
 
@@ -182,6 +207,8 @@ function logEntry(v: unknown): PlayerGameLogEntryDto | null {
     opponentLabel: str(v.opponentLabel),
     goals: nonNeg(v.goals), assists: nonNeg(v.assists), points: nonNeg(v.points),
     star: star(v.star), estimates: estimates(v.estimates),
+    // a shootout always has a winner: the flag on a tied row is dropped
+    decidedInShootout: bool(v.decidedInShootout) && result !== 'T',
   };
 }
 
@@ -281,7 +308,10 @@ export function sanitizeRecentResults(v: unknown): GameResultSummaryDto[] {
     const black = side(x.black);
     const white = side(x.white);
     if (!eventId || !eventDate || !black || !white || Number.isNaN(new Date(eventDate).getTime())) return null;
-    return { eventId, eventDate, eventName: str(x.eventName), black, white };
+    return {
+      eventId, eventDate, eventName: str(x.eventName), black, white,
+      decidedInShootout: bool(x.decidedInShootout) && black.score !== white.score,
+    };
   }));
 }
 
@@ -354,12 +384,45 @@ export function myLine(result: GameResultDto, userId: string | null | undefined)
     .find((l) => l.player.userId?.toLowerCase() === id) ?? null;
 }
 
+/** "Win" / "Loss" / "Tie" for a side; "Win (SO)" / "Loss (SO)" when a shootout decided the game. */
+export function outcomeText(result: Pick<GameResultDto, 'winner' | 'shootout'>, t: GameTeam): string {
+  if (result.winner === null) return 'Tie';
+  return `${result.winner === t ? 'Win' : 'Loss'}${result.shootout ? ' (SO)' : ''}`;
+}
+
 /** "You played · Team White · Win", or null. */
 export function youPlayedText(result: GameResultDto, userId: string | null | undefined): string | null {
   const mine = myLine(result, userId);
   if (!mine) return null;
-  const outcome = result.winner === null ? 'Tie' : result.winner === mine.team ? 'Win' : 'Loss';
-  return `You played · Team ${mine.team} · ${outcome}`;
+  return `You played · Team ${mine.team} · ${outcomeText(result, mine.team)}`;
+}
+
+/** What a finished game is called: "Final", or "Final/SO" when a shootout decided it. */
+export function finalText(result: Pick<GameResultDto, 'shootout'>): string {
+  return result.shootout ? 'Final/SO' : 'Final';
+}
+
+/**
+ * The one line under the scoring summary of a game decided in a shootout:
+ * "Shootout: Home wins", and who scored the deciding shot when that is known
+ * (jersey and name, as on a goal). Null for every other game. It never carries
+ * a goal count: the shootout goal is no player's goal.
+ */
+export function shootoutLine(
+  result: Pick<GameResultDto, 'shootout' | 'black' | 'white'>
+): { text: string; scorer: GamePlayerRefDto | null; jerseyText: string } | null {
+  const so = result.shootout;
+  if (!so) return null;
+  return {
+    text: `Shootout: ${sideLabel(result, so.winner)} wins`,
+    scorer: so.scorer,
+    jerseyText: so.scorer?.jersey ? `#${so.scorer.jersey}` : '',
+  };
+}
+
+/** A list row's score: "4–3", or "4–3 SO" when a shootout decided the game. */
+export function scoreText(first: number, second: number, decidedInShootout: boolean | undefined): string {
+  return `${first}–${second}${decidedInShootout ? ' SO' : ''}`;
 }
 
 /** Competition ranks shown with a "T" when tied: 1, T2, T2, T4. */

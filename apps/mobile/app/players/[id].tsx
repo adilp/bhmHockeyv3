@@ -8,7 +8,7 @@ import { colors, spacing, radius } from '../../theme';
 import { EmptyState, BadgeIconsRow } from '../../components';
 import { SafeBoundary } from '../../components/game-results/SafeBoundary';
 import { useGameResultStore, statsKey } from '../../stores/gameResultStore';
-import { shortDate, playerGameRows } from '../../utils/gameResults';
+import { shortDate, playerGameRows, scoreText } from '../../utils/gameResults';
 
 /**
  * A player's stats (comp 04): season / career totals and the game log of games
@@ -181,7 +181,7 @@ function PlayerScreenInner() {
                       <Text style={styles.logMeta} allowFontScaling={false}>
                         {g.opponentLabel ? `vs ${g.opponentLabel} · ` : ''}Team {g.team} ·{' '}
                         <Text style={g.result === 'W' ? styles.win : g.result === 'L' ? styles.loss : undefined}>
-                          {`${g.result} ${g.teamScore}–${g.opponentScore}`}
+                          {`${g.result} ${scoreText(g.teamScore, g.opponentScore, g.decidedInShootout)}`}
                         </Text>
                       </Text>
                       {est ? <Text style={styles.logEst} allowFontScaling={false}>{`${est} *`}</Text> : null}

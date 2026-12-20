@@ -9,9 +9,11 @@ import {
   assistText,
   clockText,
   countText,
+  finalText,
   goalsByPeriod,
   ordinalPeriod,
   scorerGoalNumber,
+  shootoutLine,
   shortDate,
   sideLabel,
   statLine,
@@ -84,6 +86,7 @@ function EventResultsTabInner({ eventId, eventDate, result, currentUserId }: Pro
     if (l) setSheetLine(l);
   };
   const you = youPlayedText(result, currentUserId);
+  const shootout = shootoutLine(result);
   const hasEstimates = allLines.some((l) => l.estimates);
   // The winning side first, as the comp (Home 5 - 4 Visitors)
   const order: GameTeam[] = result.winner === 'Black' ? ['Black', 'White'] : ['White', 'Black'];
@@ -191,7 +194,7 @@ function EventResultsTabInner({ eventId, eventDate, result, currentUserId }: Pro
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* Final */}
       <View style={[styles.card, styles.center]}>
-        <Text style={styles.finalLabel} allowFontScaling={false}>{`FINAL · ${shortDate(eventDate).toUpperCase()}`}</Text>
+        <Text style={styles.finalLabel} allowFontScaling={false}>{`${finalText(result).toUpperCase()} · ${shortDate(eventDate).toUpperCase()}`}</Text>
         <View style={styles.scoreRow}>
           {order.map((t, i) => (
             <React.Fragment key={t}>
@@ -253,8 +256,8 @@ function EventResultsTabInner({ eventId, eventDate, result, currentUserId }: Pro
         </View>
       )}
 
-      {/* Scoring */}
-      {result.goals.length > 0 && (
+      {/* Scoring. A scoreless game settled by a shootout still has its one line to show. */}
+      {(result.goals.length > 0 || !!shootout) && (
         <View style={styles.card}>
           <View style={styles.rowBetween}>
             <Text style={styles.sectionLabel} allowFontScaling={false}>Scoring</Text>
@@ -266,6 +269,26 @@ function EventResultsTabInner({ eventId, eventDate, result, currentUserId }: Pro
               {goals.map(renderGoal)}
             </View>
           ))}
+          {/* The shootout: one line after every period, never a goal row. The shooter
+              is named without a goal count - the shootout goal is nobody's goal. */}
+          {!!shootout && (
+            <View style={styles.shootoutRow}>
+              <View style={styles.goalBody}>
+                <Text style={styles.shootoutText} allowFontScaling={false}>{shootout.text}</Text>
+                {!!shootout.scorer && (
+                  <Text style={styles.assist} allowFontScaling={false} numberOfLines={1}>
+                    {shootout.jerseyText ? `${shootout.jerseyText} ` : ''}
+                    <Name who={shootout.scorer} onPress={openRef} style={styles.assistName} />
+                  </Text>
+                )}
+              </View>
+              {result.videoUrl && result.shootout && result.shootout.videoOffsetSec !== null ? (
+                <TouchableOpacity onPress={() => openVideo(result.videoUrl, result.shootout?.videoOffsetSec ?? null)}>
+                  <Text style={styles.watch} allowFontScaling={false}>▸ Watch</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          )}
         </View>
       )}
 
@@ -384,6 +407,8 @@ const styles = StyleSheet.create({
   starLine: { color: colors.text.primary, fontWeight: '700', fontSize: 15 },
   periodLabel: { color: colors.text.muted, fontSize: 12, fontWeight: '600', letterSpacing: 0.5, marginTop: spacing.sm, marginBottom: spacing.xs },
   goalRow: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border.default, gap: spacing.sm },
+  shootoutRow: { flexDirection: 'row', alignItems: 'flex-start', paddingTop: spacing.md, gap: spacing.sm },
+  shootoutText: { color: colors.text.primary, fontSize: 15, fontWeight: '600' },
   goalClock: { width: 40, color: colors.text.muted, fontSize: 13, marginTop: 2 },
   goalBody: { flex: 1 },
   goalRight: { alignItems: 'flex-end' },
