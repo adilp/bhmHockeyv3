@@ -29,6 +29,8 @@ public static class LoginSecurityExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IClientAddressResolver, ClientAddressResolver>();
         services.AddSingleton<ILoginThrottle, LoginThrottle>();
+        // Limits on the "no account uses this address" email (password reset)
+        services.AddSingleton<INoAccountNoticeLimiter, NoAccountNoticeLimiter>();
 
         // A service that refuses an attempt throws TooManyAttemptsException;
         // this turns it into the 429 answer for every controller

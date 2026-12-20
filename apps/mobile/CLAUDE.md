@@ -74,6 +74,7 @@ catch (error) {
 
 ### Passwords
 - `utils/passwordReset.ts` holds `MIN_PASSWORD_LENGTH` (8, matching the API) and `PASSWORD_HINT`; use them instead of typing the number into a screen. The API has more rules (common passwords, passwords built from the user's name) and its message must be shown as-is
+- Forgot Password (`app/(auth)/reset-password.tsx`): the server answers every address the same way, so the app never knows whether an account exists. An address with no account gets an email saying so, and the code step shows a hint for the person whose email has not come (`getMissingResetEmailHelp` in `utils/passwordReset.ts`): check spam, the address may have no account, with a link to Sign Up. Opened with `sent=1` (a deleted account being brought back from sign-up) an account does exist, so only the spam part is shown
 - `User.mustChangePassword` (login response and `GET /users/me`) means the account is on an admin-issued temporary password. `utils/passwordChangeGate.ts` decides the routing; the guard in `app/_layout.tsx` keeps the user on Change Password until the flag clears
 
 ### Confirming the email address

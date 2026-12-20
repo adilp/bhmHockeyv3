@@ -6,8 +6,10 @@ public interface IPasswordResetService
 {
     /// <summary>
     /// Email a reset link and code to the account with this address, if there is
-    /// one. Returns the same way whether or not an account exists, is rate
-    /// limited, or the email fails - the caller always answers identically.
+    /// one. If there is none, the address is emailed a short note saying so
+    /// (within limits - see NoAccountNoticeLimiter). Returns the same way whether
+    /// or not an account exists, is rate limited, or the email fails - the
+    /// caller always answers identically.
     /// </summary>
     Task RequestResetAsync(string email);
 

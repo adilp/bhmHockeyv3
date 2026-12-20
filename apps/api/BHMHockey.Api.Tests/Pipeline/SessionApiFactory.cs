@@ -30,9 +30,22 @@ public sealed class CapturingEmailSender : IEmailSender
 {
     public List<(string To, string Text)> Sent { get; } = new();
 
+    /// <summary>The same emails as <see cref="Sent"/>, whole.</summary>
+    public List<(string To, string Subject, string Text, string Html)> Messages { get; } = new();
+
+    /// <summary>Set to make every send fail, as it does with the mail server down.</summary>
+    public volatile Exception? Failure;
+
     public Task SendAsync(string toAddress, string subject, string textBody, string htmlBody, CancellationToken cancellationToken = default)
     {
+        var failure = Failure;
+        if (failure != null)
+        {
+            return Task.FromException(failure);
+        }
+
         Sent.Add((toAddress, textBody));
+        Messages.Add((toAddress, subject, textBody, htmlBody));
         return Task.CompletedTask;
     }
 }

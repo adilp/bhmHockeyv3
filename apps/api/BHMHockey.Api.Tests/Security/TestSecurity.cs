@@ -31,6 +31,18 @@ public static class TestSecurity
 
     public static ClientAddress Address(string ip) => new(IPAddress.Parse(ip));
 
+    /// <summary>
+    /// A real limiter for the "no account uses this address" email, with the
+    /// default limits unless <paramref name="settings"/> says otherwise
+    /// (keys as in appsettings.json, e.g. "PasswordReset:MaxNoAccountNoticesPerHour").
+    /// </summary>
+    public static NoAccountNoticeLimiter NewNoticeLimiter(
+        TimeProvider? clock = null, Dictionary<string, string?>? settings = null) =>
+        new(Microsoft.Extensions.Configuration.MemoryConfigurationBuilderExtensions
+                .AddInMemoryCollection(new Microsoft.Extensions.Configuration.ConfigurationBuilder(), settings ?? new())
+                .Build(),
+            clock ?? TimeProvider.System);
+
     /// <summary>Configuration with nothing set: every setting takes its default.</summary>
     public static Microsoft.Extensions.Configuration.IConfiguration NoSettings() =>
         new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();

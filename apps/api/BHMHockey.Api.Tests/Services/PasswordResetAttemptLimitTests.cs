@@ -73,7 +73,8 @@ public class PasswordResetAttemptLimitTests : IDisposable
 
         public ServiceWithOtherRequestsInFlight(AppDbContext context, IEmailSender email, IConfiguration config)
             : base(context, email, config, Moq.Mock.Of<IAccountSessionService>(), NullLogger<PasswordResetService>.Instance,
-                BHMHockey.Api.Tests.Security.TestSecurity.NewThrottle()) { }
+                BHMHockey.Api.Tests.Security.TestSecurity.NewThrottle(),
+                BHMHockey.Api.Tests.Security.TestSecurity.NewNoticeLimiter()) { }
 
         protected override async Task<bool> TryClaimCodeAttemptAsync(PasswordResetToken reset, DateTime now)
         {

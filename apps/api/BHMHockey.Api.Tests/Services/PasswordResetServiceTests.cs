@@ -41,7 +41,8 @@ public class PasswordResetServiceTests : IDisposable
             })
             .Build();
 
-        _sut = new PasswordResetService(_context, _email, config, _mockSessions.Object, NullLogger<PasswordResetService>.Instance, _throttle);
+        _sut = new PasswordResetService(_context, _email, config, _mockSessions.Object, NullLogger<PasswordResetService>.Instance, _throttle,
+            TestSecurity.NewNoticeLimiter());
     }
 
     public void Dispose() => _context.Dispose();
@@ -105,11 +106,13 @@ public class PasswordResetServiceTests : IDisposable
     #region Request
 
     [Fact]
-    public async Task RequestResetAsync_UnknownEmail_SendsNothing()
+    public async Task RequestResetAsync_UnknownEmail_SendsOnlyANoteSayingThereIsNoAccount()
     {
-        await _sut.RequestResetAsync("nobody@example.com");
+        await _sut.RequestResetAsync("nobody@example.test");
 
-        _email.Sent.Should().BeEmpty();
+        var note = _email.Sent.Should().ContainSingle().Which;
+        note.To.Should().Be("nobody@example.test");
+        note.Subject.Should().Be(PasswordResetService.NoAccountNoticeSubject);
         _context.PasswordResetTokens.Should().BeEmpty();
     }
 
@@ -141,16 +144,41 @@ public class PasswordResetServiceTests : IDisposable
         _email.Sent.Should().ContainSingle();
     }
 
-    [Theory]
-    [InlineData(false, false)]   // deleted account
-    [InlineData(true, true)]     // guest placeholder
-    public async Task RequestResetAsync_DeletedOrGhostAccount_SendsNothing(bool active, bool ghost)
+    [Fact]
+    public async Task RequestResetAsync_DeletedAccount_GetsTheNoAccountNote_AndNoResetRow()
     {
-        var user = await CreateUser(active: active, ghost: ghost);
+        var user = await CreateUser(active: false);
+
+        await _sut.RequestResetAsync(user.Email);
+
+        _email.Sent.Should().ContainSingle().Which.Subject.Should().Be(PasswordResetService.NoAccountNoticeSubject);
+        _context.PasswordResetTokens.Should().BeEmpty();
+        (await _context.Users.AsNoTracking().SingleAsync(u => u.Id == user.Id)).IsActive.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]   // a guest who was also removed
+    public async Task RequestResetAsync_GhostAccount_SendsNothing(bool active)
+    {
+        var user = await CreateUser(active: active, ghost: true);
 
         await _sut.RequestResetAsync(user.Email);
 
         _email.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RequestResetAsync_NoAccountNoteFailure_DoesNotThrow_AndTheAddressCanBeTriedAgain()
+    {
+        _email.Throw = true;
+        var act = async () => await _sut.RequestResetAsync("nobody@example.test");
+        await act.Should().NotThrowAsync();
+
+        _email.Throw = false;
+        await _sut.RequestResetAsync("nobody@example.test");
+
+        _email.Sent.Should().ContainSingle();
     }
 
     [Fact]

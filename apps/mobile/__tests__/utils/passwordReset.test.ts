@@ -1,6 +1,7 @@
 import {
   MIN_PASSWORD_LENGTH,
   PASSWORD_HINT,
+  getMissingResetEmailHelp,
   getResetErrorMessage,
   isValidEmail,
   normalizeResetCode,
@@ -68,6 +69,27 @@ describe('validateNewPassword', () => {
 
   it('reports length before mismatch', () => {
     expect(validateNewPassword('abc', 'xyz')).toMatch(/at least/);
+  });
+});
+
+describe('getMissingResetEmailHelp', () => {
+  it('after Forgot Password, says the address may have no account and offers Sign Up', () => {
+    const help = getMissingResetEmailHelp(false);
+
+    expect(help.offerSignUp).toBe(true);
+    expect(help.text).toMatch(/spam/i);
+    expect(help.text).toMatch(/no account/i);
+    expect(help.text).toMatch(/spelling/i);
+    expect(help.text).toMatch(/sign up/i);
+  });
+
+  it('when the email came from sign-up (a deleted account), only mentions the spam folder', () => {
+    const help = getMissingResetEmailHelp(true);
+
+    expect(help.offerSignUp).toBe(false);
+    expect(help.text).toMatch(/spam/i);
+    expect(help.text).not.toMatch(/no account/i);
+    expect(help.text).not.toMatch(/sign up/i);
   });
 });
 
