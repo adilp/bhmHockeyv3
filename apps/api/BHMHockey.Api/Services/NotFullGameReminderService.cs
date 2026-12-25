@@ -35,6 +35,7 @@ public class NotFullGameReminderService : INotFullGameReminderService
             .Where(e => e.Status != "Draft" && e.Status != "Cancelled" && e.Status != "Completed")
             .Where(e => e.Visibility != "InviteOnly")
             .Where(e => e.NotFullReminderSentAt == null)
+            .Where(e => e.LeagueSeasonId == null)   // a league game is never "open": its captains set the lineups
             .Where(e => e.RegistrationDeadline == null || e.RegistrationDeadline > now)
             .ToListAsync();
 

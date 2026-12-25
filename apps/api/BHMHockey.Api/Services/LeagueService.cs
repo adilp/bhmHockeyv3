@@ -315,6 +315,8 @@ public class LeagueService : ILeagueService
         RequireCurrent(team.Season);
         if (team.Members.Count > 0)
             Refuse<bool>(team.Season.OrganizationId, $"{team.Name} still has players. Remove them first");
+        if (await _context.Events.AnyAsync(e => e.LeagueTeam1Id == teamId || e.LeagueTeam2Id == teamId))
+            Refuse<bool>(team.Season.OrganizationId, $"{team.Name} is on the schedule. Move or cancel its games first");
 
         _context.LeagueTeams.Remove(team);
         await _context.SaveChangesAsync();

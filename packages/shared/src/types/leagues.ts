@@ -94,3 +94,48 @@ export interface UpdateLeagueSeasonRequest {
   startDate?: string | null;
   lengthGames?: number | null;
 }
+
+// ----------------------------------------------------------------- schedule
+// A league game is an ordinary game (open it at /events/{eventId}); times are Central.
+
+export interface LeagueTeamRefDto {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface LeagueGameDto {
+  eventId: string;
+  seasonId: string;
+  /** 1..n in date order; 0 for a cancelled game. */
+  gameNumber: number;
+  startsAt: string; // UTC
+  localDate: string; // "2027-02-28"
+  localTime: string; // "14:15"
+  durationMinutes: number;
+  rink: string;
+  team1: LeagueTeamRefDto;
+  team2: LeagueTeamRefDto;
+  /** The season's teams that do not play that day. */
+  bye: LeagueTeamRefDto[];
+  status: 'Published' | 'Cancelled';
+}
+
+export interface ScheduleLeagueGameRequest {
+  date: string; // "2027-02-28"
+  time: string; // "14:15", Central
+  rink: string;
+  team1Id: string;
+  team2Id: string;
+  /** Absent: the organization's default game length, else 60. */
+  durationMinutes?: number | null;
+}
+
+export interface UpdateLeagueGameRequest {
+  date?: string | null;
+  time?: string | null;
+  rink?: string | null;
+  team1Id?: string | null;
+  team2Id?: string | null;
+  durationMinutes?: number | null;
+}
