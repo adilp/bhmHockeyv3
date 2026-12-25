@@ -420,7 +420,9 @@ public class FinishedGameWaitlistTests : IDisposable
             "EventService.CreateGhostPlayerAsync",        // guests: unchanged, the owner's call
             "WaitlistService.PromoteNextFromWaitlistAsync", // guarded
             "WaitlistService.PromoteFromWaitlistAsync",   // guarded
-            "PastGameService.CreatePastGameAsync");       // creates a finished game's roster
+            "PastGameService.CreatePastGameAsync",        // creates a finished game's roster
+            "LeagueLineupService.SetLineupAsync",         // a league captain's lineup: refused once over (RequireOpen)
+            "LeagueLineupService.PutSubInLineupAsync");   // an approved league sub: refused once over (RequireOpen)
     }
 
     [Fact]

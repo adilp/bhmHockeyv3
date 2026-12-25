@@ -1,6 +1,8 @@
 import type {
   CreateLeagueSeasonRequest,
   LeagueGameDto,
+  LeagueLineupDto,
+  LineupPlayerRequest,
   ScheduleLeagueGameRequest,
   UpdateLeagueGameRequest,
   LeagueSeasonDto,
@@ -84,5 +86,30 @@ export const leagueService = {
   },
   async cancelGame(eventId: string): Promise<LeagueGameDto[]> {
     return (await apiClient.instance.post(`/league-games/${eventId}/cancel`)).data;
+  },
+
+  /** Both teams' lineups for a league game, with pending subs and the day's bye teams. */
+  async getLineup(eventId: string): Promise<LeagueLineupDto> {
+    return (await apiClient.instance.get(`/league-games/${eventId}/lineup`)).data;
+  },
+  /** A team's own players for the game, in order (its captains or the commissioner). Subs stay. */
+  async setLineup(eventId: string, teamId: string, players: LineupPlayerRequest[]): Promise<LeagueLineupDto> {
+    return (await apiClient.instance.put(`/league-games/${eventId}/lineup/${teamId}`, { players })).data;
+  },
+  async removeLineupPlayer(eventId: string, teamId: string, userId: string): Promise<LeagueLineupDto> {
+    return (await apiClient.instance.delete(`/league-games/${eventId}/lineup/${teamId}/players/${userId}`)).data;
+  },
+  /** A goalie (any goalie) goes straight in; a skater must come from the bye team and waits for the other captain. */
+  async addSub(eventId: string, teamId: string, userId: string, position: 'Skater' | 'Goalie'): Promise<LeagueLineupDto> {
+    return (await apiClient.instance.post(`/league-games/${eventId}/lineup/${teamId}/subs`, { userId, position })).data;
+  },
+  async approveSub(subId: string): Promise<LeagueLineupDto> {
+    return (await apiClient.instance.post(`/league-subs/${subId}/approve`)).data;
+  },
+  async declineSub(subId: string): Promise<LeagueLineupDto> {
+    return (await apiClient.instance.post(`/league-subs/${subId}/decline`)).data;
+  },
+  async withdrawSub(subId: string): Promise<LeagueLineupDto> {
+    return (await apiClient.instance.post(`/league-subs/${subId}/withdraw`)).data;
   },
 };

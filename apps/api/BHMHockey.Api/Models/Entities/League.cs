@@ -86,3 +86,37 @@ public class LeagueTeamMember
     public DateTime? SeasonPaidAt { get; set; }
     public Guid? SeasonPaidMarkedByUserId { get; set; }
 }
+
+public static class LeagueSubStatus
+{
+    public const string Pending = "Pending";
+    public const string Approved = "Approved";
+    public const string Declined = "Declined";
+    public const string Withdrawn = "Withdrawn";
+}
+
+/// <summary>
+/// A sub asked for one league game by a team's captain. A skater sub comes from the
+/// team on the bye that day and waits for the other team's captain to approve it; a
+/// goalie sub can be any goalie and needs no approval. Once approved the sub is an
+/// ordinary registration on the game; this row stays as the record of who asked and
+/// who approved.
+/// </summary>
+public class LeagueSubRequest
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid EventId { get; set; }
+    public Event Event { get; set; } = null!;
+    public Guid TeamId { get; set; }                  // the team the sub plays for
+    public LeagueTeam Team { get; set; } = null!;
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public string Position { get; set; } = "Skater"; // "Skater" | "Goalie"
+    public string Status { get; set; } = LeagueSubStatus.Pending;
+
+    public Guid RequestedByUserId { get; set; }
+    public DateTime RequestedAt { get; set; } = DateTime.UtcNow;
+    public Guid? DecidedByUserId { get; set; }
+    public DateTime? DecidedAt { get; set; }
+}

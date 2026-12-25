@@ -20,12 +20,15 @@ public class LeaguesController : ControllerBase
 {
     private readonly ILeagueService _leagues;
     private readonly ILeagueScheduleService _schedule;
+    private readonly ILeagueLineupService _lineups;
     private readonly ILogger<LeaguesController> _logger;
 
-    public LeaguesController(ILeagueService leagues, ILeagueScheduleService schedule, ILogger<LeaguesController> logger)
+    public LeaguesController(ILeagueService leagues, ILeagueScheduleService schedule, ILeagueLineupService lineups,
+        ILogger<LeaguesController> logger)
     {
         _leagues = leagues;
         _schedule = schedule;
+        _lineups = lineups;
         _logger = logger;
     }
 
@@ -168,4 +171,44 @@ public class LeaguesController : ControllerBase
     [HttpPost("league-games/{eventId:guid}/cancel")]
     public Task<ActionResult<List<LeagueGameDto>>> CancelGame(Guid eventId) =>
         Run(nameof(CancelGame), () => _schedule.CancelGameAsync(eventId, Me()));
+
+    // -------------------------------------------------------------- lineups
+
+    /// <summary>Both teams' lineups for a league game, with pending subs and the day's bye teams (members only).</summary>
+    [HttpGet("league-games/{eventId:guid}/lineup")]
+    public Task<ActionResult<LeagueLineupDto>> GetLineup(Guid eventId) =>
+        Run(nameof(GetLineup), () => _lineups.GetLineupAsync(eventId, Me()));
+
+    /// <summary>Set a team's own players for the game, in order (the team's captains or the commissioner). Subs stay.</summary>
+    [HttpPut("league-games/{eventId:guid}/lineup/{teamId:guid}")]
+    public Task<ActionResult<LeagueLineupDto>> SetLineup(Guid eventId, Guid teamId, [FromBody] SetLeagueLineupRequest request) =>
+        Run(nameof(SetLineup), () => _lineups.SetLineupAsync(eventId, teamId, request, Me()));
+
+    /// <summary>Take one player (or sub) out of a team's lineup.</summary>
+    [HttpDelete("league-games/{eventId:guid}/lineup/{teamId:guid}/players/{userId:guid}")]
+    public Task<ActionResult<LeagueLineupDto>> RemoveLineupPlayer(Guid eventId, Guid teamId, Guid userId) =>
+        Run(nameof(RemoveLineupPlayer), () => _lineups.RemovePlayerAsync(eventId, teamId, userId, Me()));
+
+    /// <summary>
+    /// Add a sub. A goalie (any goalie) goes straight in; a skater must come from the bye
+    /// team and waits for the other team's captain.
+    /// </summary>
+    [HttpPost("league-games/{eventId:guid}/lineup/{teamId:guid}/subs")]
+    public Task<ActionResult<LeagueLineupDto>> AddSub(Guid eventId, Guid teamId, [FromBody] AddLeagueSubRequest request) =>
+        Run(nameof(AddSub), () => _lineups.AddSubAsync(eventId, teamId, request, Me()));
+
+    /// <summary>Approve a pending sub (the other team's captains or the commissioner). The sub is told.</summary>
+    [HttpPost("league-subs/{subId:guid}/approve")]
+    public Task<ActionResult<LeagueLineupDto>> ApproveSub(Guid subId) =>
+        Run(nameof(ApproveSub), () => _lineups.ApproveSubAsync(subId, Me()));
+
+    /// <summary>Decline a pending sub (the other team's captains or the commissioner).</summary>
+    [HttpPost("league-subs/{subId:guid}/decline")]
+    public Task<ActionResult<LeagueLineupDto>> DeclineSub(Guid subId) =>
+        Run(nameof(DeclineSub), () => _lineups.DeclineSubAsync(subId, Me()));
+
+    /// <summary>Withdraw a pending sub (the asking team's captains or the commissioner).</summary>
+    [HttpPost("league-subs/{subId:guid}/withdraw")]
+    public Task<ActionResult<LeagueLineupDto>> WithdrawSub(Guid subId) =>
+        Run(nameof(WithdrawSub), () => _lineups.WithdrawSubAsync(subId, Me()));
 }
