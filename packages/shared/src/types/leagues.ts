@@ -139,3 +139,54 @@ export interface UpdateLeagueGameRequest {
   team2Id?: string | null;
   durationMinutes?: number | null;
 }
+
+// ----------------------------------------------------------- lineups, subs
+// A lineup entry is an ordinary registration on the game: team1 plays as "Black",
+// team2 as "White". A pending sub is not in the lineup until approved.
+
+export interface LeagueLineupPlayerDto {
+  userId: string;
+  firstName: string;
+  lastName: string;
+  position: 'Skater' | 'Goalie';
+  /** Not on this team's roster. */
+  isSub: boolean;
+  /** The team a skater sub came from (the bye team), when known. */
+  subFromTeam: string | null;
+  order: number;
+}
+
+export interface LeagueSubRequestDto {
+  id: string;
+  userId: string;
+  firstName: string;
+  lastName: string;
+  position: 'Skater' | 'Goalie';
+  fromTeam: string | null;
+  requestedBy: LeaguePersonDto;
+  requestedAt: string;
+}
+
+export interface LeagueLineupSideDto {
+  team: LeagueTeamRefDto;
+  /** The caller is this team's captain or alternate, or the commissioner. */
+  canEdit: boolean;
+  /** The caller decides subs asked for by the OTHER team (its captains, or the commissioner). */
+  canApproveSubs: boolean;
+  players: LeagueLineupPlayerDto[];
+  pendingSubs: LeagueSubRequestDto[];
+}
+
+export interface LeagueLineupDto {
+  eventId: string;
+  seasonId: string;
+  status: string;
+  bye: LeagueTeamRefDto[];
+  team1: LeagueLineupSideDto;
+  team2: LeagueLineupSideDto;
+}
+
+export interface LineupPlayerRequest {
+  userId: string;
+  position: 'Skater' | 'Goalie';
+}

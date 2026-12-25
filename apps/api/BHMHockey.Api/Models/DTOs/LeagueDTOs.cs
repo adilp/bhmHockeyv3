@@ -100,3 +100,39 @@ public record ScheduleLeagueGameRequest(DateOnly Date, string? Time, string? Rin
 public record ScheduleLeagueGamesRequest(List<ScheduleLeagueGameRequest>? Games);
 
 public record UpdateLeagueGameRequest(DateOnly? Date, string? Time, string? Rink, Guid? Team1Id, Guid? Team2Id, int? DurationMinutes);
+
+// ---------------------------------------------------------------------------
+// Lineups and subs. A lineup entry is an ordinary registration on the game (so the
+// game's roster, reminders and an older app all see it): Team1 plays as "Black",
+// Team2 as "White". A pending sub is not a registration until it is approved.
+// ---------------------------------------------------------------------------
+
+public record LeagueLineupDto(
+    Guid EventId, Guid SeasonId, string Status,
+    List<LeagueTeamRefDto> Bye,
+    LeagueLineupSideDto Team1, LeagueLineupSideDto Team2);
+
+public record LeagueLineupSideDto(
+    LeagueTeamRefDto Team,
+    bool CanEdit,                   // the caller is this team's captain or alternate, or the commissioner
+    bool CanApproveSubs,            // the caller decides subs asked for by the OTHER team
+    List<LeagueLineupPlayerDto> Players,
+    List<LeagueSubRequestDto> PendingSubs);
+
+public record LeagueLineupPlayerDto(
+    Guid UserId, string FirstName, string LastName,
+    string Position,                // "Skater" | "Goalie"
+    bool IsSub,                     // not on this team's roster
+    string? SubFromTeam,            // the team a skater sub came from (the bye team), when known
+    int Order);
+
+public record LeagueSubRequestDto(
+    Guid Id, Guid UserId, string FirstName, string LastName, string Position,
+    string? FromTeam, LeaguePersonDto RequestedBy, DateTime RequestedAt);
+
+public record LineupPlayerRequest(Guid UserId, string? Position);
+
+/// <summary>The team's own players in this game, in order. Subs are kept as they are.</summary>
+public record SetLeagueLineupRequest(List<LineupPlayerRequest>? Players);
+
+public record AddLeagueSubRequest(Guid UserId, string? Position);

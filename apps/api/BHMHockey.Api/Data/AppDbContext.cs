@@ -44,6 +44,7 @@ public class AppDbContext : DbContext
     public DbSet<LeagueSeason> LeagueSeasons { get; set; }
     public DbSet<LeagueTeam> LeagueTeams { get; set; }
     public DbSet<LeagueTeamMember> LeagueTeamMembers { get; set; }
+    public DbSet<LeagueSubRequest> LeagueSubRequests { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -797,6 +798,21 @@ public class AppDbContext : DbContext
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(e => e.LeagueTeam2).WithMany().HasForeignKey(e => e.LeagueTeam2Id)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<LeagueSubRequest>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.EventId, e.Status });
+            // one open request per player per game
+            entity.HasIndex(e => new { e.EventId, e.UserId }).IsUnique()
+                .HasFilter("\"Status\" = 'Pending'")
+                .HasDatabaseName("IX_LeagueSubRequests_OnePendingPerPlayer");
+            entity.Property(e => e.Position).IsRequired().HasMaxLength(10);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(20);
+            entity.HasOne(e => e.Event).WithMany().HasForeignKey(e => e.EventId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Team).WithMany().HasForeignKey(e => e.TeamId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.User).WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<LeagueTeamMember>(entity =>

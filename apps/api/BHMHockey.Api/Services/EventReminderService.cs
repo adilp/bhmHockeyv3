@@ -36,6 +36,8 @@ public class EventReminderService : IEventReminderService
         var eventsToRemind = await _context.Events
             .Include(e => e.Registrations)
                 .ThenInclude(r => r.User)
+            .Include(e => e.LeagueTeam1)
+            .Include(e => e.LeagueTeam2)
             .Where(e => e.Status == "Published")
             .Where(e => e.EventDate > now) // Event hasn't started yet
             .Where(e => e.EventDate <= reminderCutoff) // Starting within 1 hour
@@ -60,9 +62,15 @@ public class EventReminderService : IEventReminderService
 
             foreach (var registration in registeredPlayers)
             {
-                var teamInfo = registration.TeamAssignment != null
-                    ? $"You're on Team {registration.TeamAssignment}."
-                    : "";
+                // A league team has its own name and colors: Black/White is only how its
+                // lineup is stored (Team1 as Black, Team2 as White)
+                var leagueTeam = registration.TeamAssignment == "Black" ? evt.LeagueTeam1
+                    : registration.TeamAssignment == "White" ? evt.LeagueTeam2 : null;
+                var teamInfo = leagueTeam != null
+                    ? $"You're playing for {leagueTeam.Name}."
+                    : registration.TeamAssignment != null
+                        ? $"You're on Team {registration.TeamAssignment}."
+                        : "";
 
                 await _notificationService.SendPushNotificationAsync(
                     registration.User.PushToken!,

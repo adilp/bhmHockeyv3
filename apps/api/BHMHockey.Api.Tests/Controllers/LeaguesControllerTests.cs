@@ -24,7 +24,7 @@ public class LeaguesControllerTests
 
     public LeaguesControllerTests()
     {
-        _sut = new LeaguesController(_leagues.Object, Mock.Of<ILeagueScheduleService>(), Mock.Of<ILogger<LeaguesController>>());
+        _sut = new LeaguesController(_leagues.Object, Mock.Of<ILeagueScheduleService>(), Mock.Of<ILeagueLineupService>(), Mock.Of<ILogger<LeaguesController>>());
         _sut.ControllerContext = new ControllerContext
         {
             HttpContext = new DefaultHttpContext
