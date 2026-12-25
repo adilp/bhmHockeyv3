@@ -176,6 +176,15 @@ namespace BHMHockey.Api.Migrations
                     b.Property<bool>("IsRosterPublished")
                         .HasColumnType("boolean");
 
+                    b.Property<Guid?>("LeagueSeasonId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("LeagueTeam1Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("LeagueTeam2Id")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("MaxPlayers")
                         .HasColumnType("integer");
 
@@ -238,6 +247,12 @@ namespace BHMHockey.Api.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CreatorId");
+
+                    b.HasIndex("LeagueSeasonId");
+
+                    b.HasIndex("LeagueTeam1Id");
+
+                    b.HasIndex("LeagueTeam2Id");
 
                     b.HasIndex("OrganizationId");
 
@@ -1859,12 +1874,33 @@ namespace BHMHockey.Api.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("BHMHockey.Api.Models.Entities.LeagueSeason", "LeagueSeason")
+                        .WithMany()
+                        .HasForeignKey("LeagueSeasonId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BHMHockey.Api.Models.Entities.LeagueTeam", "LeagueTeam1")
+                        .WithMany()
+                        .HasForeignKey("LeagueTeam1Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BHMHockey.Api.Models.Entities.LeagueTeam", "LeagueTeam2")
+                        .WithMany()
+                        .HasForeignKey("LeagueTeam2Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("BHMHockey.Api.Models.Entities.Organization", "Organization")
                         .WithMany("Events")
                         .HasForeignKey("OrganizationId")
                         .OnDelete(DeleteBehavior.Cascade);
 
                     b.Navigation("Creator");
+
+                    b.Navigation("LeagueSeason");
+
+                    b.Navigation("LeagueTeam1");
+
+                    b.Navigation("LeagueTeam2");
 
                     b.Navigation("Organization");
                 });

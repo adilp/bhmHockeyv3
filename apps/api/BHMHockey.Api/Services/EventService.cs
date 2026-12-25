@@ -24,6 +24,24 @@ public class EventService : IEventService
     // Central Time Zone for displaying times to users (local community app)
     private static readonly TimeZoneInfo CentralTimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Chicago");
 
+    /// <summary>What a player sees (in any app version) on trying to sign up for a league game.</summary>
+    public const string LeagueGameSignUpMessage = "This is a league game. Your team's captain sets the lineup.";
+    /// <summary>What an organizer sees on trying a pickup roster tool on a league game (e.g. from an older app).</summary>
+    public const string LeagueGameOrganizerMessage = "This is a league game. Its lineups are set by the team captains in the league screens.";
+
+    /// <summary>
+    /// League games take no sign-ups and no pickup roster tools: their lineups belong to
+    /// the captains (LeagueScheduleService / the lineup routes). Refuses with a 400 message.
+    /// </summary>
+    private async Task RefuseLeagueGameAsync(Guid eventId, string message)
+    {
+        if (await _context.Events.AnyAsync(e => e.Id == eventId && e.LeagueSeasonId != null))
+        {
+            _logger.LogWarning("Pickup roster action refused on league game {EventId}", eventId);
+            throw new InvalidOperationException(message);
+        }
+    }
+
     public EventService(
         AppDbContext context,
         INotificationService notificationService,
@@ -784,6 +802,13 @@ public class EventService : IEventService
             throw new InvalidOperationException("Event not found");
         }
 
+        // A league game: nobody signs up or joins a waitlist, in any app version
+        if (evt.LeagueSeasonId != null)
+        {
+            _logger.LogWarning("Registration blocked for event {EventId}: it is a league game", eventId);
+            throw new InvalidOperationException(LeagueGameSignUpMessage);
+        }
+
         // A cancelled game takes no sign-ups
         if (evt.Status == "Cancelled")
         {
@@ -1337,6 +1362,8 @@ public class EventService : IEventService
     // Update roster order for multiple registrations (batch update)
     public async Task<bool> UpdateRosterOrderAsync(Guid eventId, List<RosterOrderItem> items, Guid organizerId, Dictionary<int, string>? slotPositionLabels = null)
     {
+        await RefuseLeagueGameAsync(eventId, LeagueGameOrganizerMessage);
+
         // Verify user can manage this event
         var canManage = await CanUserManageEventAsync(eventId, organizerId);
         if (!canManage)
@@ -1990,6 +2017,8 @@ public class EventService : IEventService
     // Team assignment methods
     public async Task<bool> UpdateTeamAssignmentAsync(Guid eventId, Guid registrationId, string teamAssignment, Guid organizerId)
     {
+        await RefuseLeagueGameAsync(eventId, LeagueGameOrganizerMessage);
+
         // Validate team assignment value
         if (teamAssignment != "Black" && teamAssignment != "White")
         {
@@ -2097,6 +2126,13 @@ public class EventService : IEventService
     // Roster/Waitlist move operations (Phase 3 - Organizer Controls)
     public async Task<MoveResultDto> MoveToRosterAsync(Guid eventId, Guid registrationId, Guid organizerId)
     {
+        // Reported like this method's other refusals (its controller action reads Success)
+        if (await _context.Events.AnyAsync(e => e.Id == eventId && e.LeagueSeasonId != null))
+        {
+            _logger.LogWarning("Pickup roster action refused on league game {EventId}", eventId);
+            return new MoveResultDto(false, LeagueGameOrganizerMessage, null);
+        }
+
         // Counted and moved as one step (see EventRosterLock)
         await using var rosterLock = await EventRosterLock.AcquireAsync(_context, eventId);
 
@@ -2167,6 +2203,13 @@ public class EventService : IEventService
 
     public async Task<MoveResultDto> MoveToWaitlistAsync(Guid eventId, Guid registrationId, Guid organizerId)
     {
+        // Reported like this method's other refusals (its controller action reads Success)
+        if (await _context.Events.AnyAsync(e => e.Id == eventId && e.LeagueSeasonId != null))
+        {
+            _logger.LogWarning("Pickup roster action refused on league game {EventId}", eventId);
+            return new MoveResultDto(false, LeagueGameOrganizerMessage, null);
+        }
+
         var evt = await _context.Events.FirstOrDefaultAsync(e => e.Id == eventId);
 
         if (evt == null)
@@ -2481,6 +2524,8 @@ public class EventService : IEventService
     /// </summary>
     public async Task<EventRegistrationDto> AddUserToWaitlistAsync(Guid eventId, Guid userId, Guid organizerId, string? position)
     {
+        await RefuseLeagueGameAsync(eventId, LeagueGameOrganizerMessage);
+
         // Counted and placed as one step (see EventRosterLock)
         await using var rosterLock = await EventRosterLock.AcquireAsync(_context, eventId);
 
@@ -2651,6 +2696,8 @@ public class EventService : IEventService
         string position,
         string? skillLevel)
     {
+        await RefuseLeagueGameAsync(eventId, LeagueGameOrganizerMessage);
+
         // Load event
         var evt = await _context.Events
             .Include(e => e.Registrations)

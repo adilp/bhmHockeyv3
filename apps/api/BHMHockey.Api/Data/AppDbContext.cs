@@ -788,6 +788,17 @@ public class AppDbContext : DbContext
                 .OnDelete(DeleteBehavior.SetNull);
         });
 
+        modelBuilder.Entity<Event>(entity =>
+        {
+            entity.HasIndex(e => e.LeagueSeasonId);
+            entity.HasOne(e => e.LeagueSeason).WithMany().HasForeignKey(e => e.LeagueSeasonId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.LeagueTeam1).WithMany().HasForeignKey(e => e.LeagueTeam1Id)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.LeagueTeam2).WithMany().HasForeignKey(e => e.LeagueTeam2Id)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<LeagueTeamMember>(entity =>
         {
             entity.HasKey(e => e.Id);

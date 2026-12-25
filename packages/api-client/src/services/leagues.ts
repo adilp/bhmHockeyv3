@@ -1,5 +1,8 @@
 import type {
   CreateLeagueSeasonRequest,
+  LeagueGameDto,
+  ScheduleLeagueGameRequest,
+  UpdateLeagueGameRequest,
   LeagueSeasonDto,
   LeagueSeasonSummaryDto,
   OrganizationSettingsDto,
@@ -66,5 +69,20 @@ export const leagueService = {
   },
   async setSeasonPayment(teamId: string, userId: string, paid: boolean): Promise<LeagueSeasonDto> {
     return (await apiClient.instance.put(`/league-teams/${teamId}/members/${userId}/season-payment`, { paid })).data;
+  },
+
+  /** A season's games in date order, with each day's bye teams. */
+  async getGames(seasonId: string): Promise<LeagueGameDto[]> {
+    return (await apiClient.instance.get(`/seasons/${seasonId}/games`)).data;
+  },
+  /** The whole season at once, or one game later (a list of one). Answers with the whole schedule. */
+  async scheduleGames(seasonId: string, games: ScheduleLeagueGameRequest[]): Promise<LeagueGameDto[]> {
+    return (await apiClient.instance.post(`/seasons/${seasonId}/games`, { games })).data;
+  },
+  async updateGame(eventId: string, body: UpdateLeagueGameRequest): Promise<LeagueGameDto[]> {
+    return (await apiClient.instance.put(`/league-games/${eventId}`, body)).data;
+  },
+  async cancelGame(eventId: string): Promise<LeagueGameDto[]> {
+    return (await apiClient.instance.post(`/league-games/${eventId}/cancel`)).data;
   },
 };

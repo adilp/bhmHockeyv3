@@ -60,6 +60,18 @@ public class Event
     // Navigation properties
     public ICollection<EventRegistration> Registrations { get; set; } = new List<EventRegistration>();
 
+    // A league game (set only by LeagueScheduleService): the season and the two teams
+    // that play. Null on every pickup and skills game. None of this is on EventDto:
+    // the installed app reads that shape, so league data has its own routes.
+    // Lineups map Team1 to TeamAssignment "Black" and Team2 to "White", so an older
+    // app still shows two sides.
+    public Guid? LeagueSeasonId { get; set; }
+    public LeagueSeason? LeagueSeason { get; set; }
+    public Guid? LeagueTeam1Id { get; set; }
+    public LeagueTeam? LeagueTeam1 { get; set; }
+    public Guid? LeagueTeam2Id { get; set; }
+    public LeagueTeam? LeagueTeam2 { get; set; }
+
     // Phase B: Uncomment when implementing invite system
     // public ICollection<EventInvitation> Invitations { get; set; } = new List<EventInvitation>();
 }

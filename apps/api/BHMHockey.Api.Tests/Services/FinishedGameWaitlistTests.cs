@@ -432,6 +432,7 @@ public class FinishedGameWaitlistTests : IDisposable
             "EventService.DeleteAsync",                   // the EVENT's status (cancel a game); its registrations are untouched
             "EventService.CancelRegistrationAsync",       // a player's own drop: refused once over
             "EventService.RemoveRegistrationAsync",       // an organizer's removal: allowed on a finished game, on purpose
+            "LeagueScheduleService.CancelGameAsync",      // the EVENT's status (the commissioner cancels a league game); registrations untouched
             "WaitlistService.ProcessExpiredPaymentDeadlinesAsync"); // unpaid deadline: skips a game that is over
     }
 }

@@ -19,11 +19,13 @@ namespace BHMHockey.Api.Controllers;
 public class LeaguesController : ControllerBase
 {
     private readonly ILeagueService _leagues;
+    private readonly ILeagueScheduleService _schedule;
     private readonly ILogger<LeaguesController> _logger;
 
-    public LeaguesController(ILeagueService leagues, ILogger<LeaguesController> logger)
+    public LeaguesController(ILeagueService leagues, ILeagueScheduleService schedule, ILogger<LeaguesController> logger)
     {
         _leagues = leagues;
+        _schedule = schedule;
         _logger = logger;
     }
 
@@ -141,4 +143,29 @@ public class LeaguesController : ControllerBase
     [HttpPut("league-teams/{teamId:guid}/members/{userId:guid}/season-payment")]
     public Task<ActionResult<LeagueSeasonDto>> SetSeasonPayment(Guid teamId, Guid userId, [FromBody] SetSeasonPaymentRequest request) =>
         Run(nameof(SetSeasonPayment), () => _leagues.SetSeasonPaymentAsync(teamId, userId, request.Paid, Me()));
+
+    // ------------------------------------------------------------- schedule
+
+    /// <summary>A season's games in date order, with each day's bye teams (members only).</summary>
+    [HttpGet("seasons/{seasonId:guid}/games")]
+    public Task<ActionResult<List<LeagueGameDto>>> GetGames(Guid seasonId) =>
+        Run(nameof(GetGames), () => _schedule.GetGamesAsync(seasonId, Me()));
+
+    /// <summary>
+    /// Add games to a season (commissioner): the whole season at once, or one game later.
+    /// Several games send members one notice. Answers with the whole schedule.
+    /// </summary>
+    [HttpPost("seasons/{seasonId:guid}/games")]
+    public Task<ActionResult<List<LeagueGameDto>>> ScheduleGames(Guid seasonId, [FromBody] ScheduleLeagueGamesRequest request) =>
+        Run(nameof(ScheduleGames), () => _schedule.ScheduleGamesAsync(seasonId, request, Me()));
+
+    /// <summary>Move a game or change its rink, teams or length (commissioner). Null fields are kept.</summary>
+    [HttpPut("league-games/{eventId:guid}")]
+    public Task<ActionResult<List<LeagueGameDto>>> UpdateGame(Guid eventId, [FromBody] UpdateLeagueGameRequest request) =>
+        Run(nameof(UpdateGame), () => _schedule.UpdateGameAsync(eventId, request, Me()));
+
+    /// <summary>Cancel a game (commissioner). Both teams are told.</summary>
+    [HttpPost("league-games/{eventId:guid}/cancel")]
+    public Task<ActionResult<List<LeagueGameDto>>> CancelGame(Guid eventId) =>
+        Run(nameof(CancelGame), () => _schedule.CancelGameAsync(eventId, Me()));
 }

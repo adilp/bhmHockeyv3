@@ -75,3 +75,28 @@ public record AddLeagueTeamMemberRequest(Guid UserId);
 /// <summary>UserId null removes the captain (or the alternate).</summary>
 public record SetLeagueTeamRoleRequest(Guid? UserId);
 public record SetSeasonPaymentRequest(bool Paid);
+
+// ---------------------------------------------------------------------------
+// Schedule. A league game is an ordinary game (an Event) with its season and two
+// teams; times are entered and shown in Central time.
+// ---------------------------------------------------------------------------
+
+public record LeagueTeamRefDto(Guid Id, string Name, string Color);
+
+public record LeagueGameDto(
+    Guid EventId, Guid SeasonId,
+    int GameNumber,                 // 1..n in date order, cancelled games left out of the count
+    DateTime StartsAt,              // UTC
+    DateOnly LocalDate, string LocalTime,   // Central: "2027-02-28", "14:15"
+    int DurationMinutes,
+    string Rink,
+    LeagueTeamRefDto Team1, LeagueTeamRefDto Team2,
+    List<LeagueTeamRefDto> Bye,     // the season's teams that do not play that day
+    string Status);                 // "Published" | "Cancelled"
+
+/// <summary>Time is "HH:mm", Central. DurationMinutes: the organization's default, else 60.</summary>
+public record ScheduleLeagueGameRequest(DateOnly Date, string? Time, string? Rink, Guid Team1Id, Guid Team2Id, int? DurationMinutes);
+
+public record ScheduleLeagueGamesRequest(List<ScheduleLeagueGameRequest>? Games);
+
+public record UpdateLeagueGameRequest(DateOnly? Date, string? Time, string? Rink, Guid? Team1Id, Guid? Team2Id, int? DurationMinutes);
