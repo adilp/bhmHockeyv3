@@ -41,6 +41,9 @@ public class AppDbContext : DbContext
     public DbSet<GameResult> GameResults { get; set; }
     public DbSet<GamePlayerLine> GamePlayerLines { get; set; }
     public DbSet<GameGoal> GameGoals { get; set; }
+    public DbSet<LeagueSeason> LeagueSeasons { get; set; }
+    public DbSet<LeagueTeam> LeagueTeams { get; set; }
+    public DbSet<LeagueTeamMember> LeagueTeamMembers { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -734,12 +737,71 @@ public class AppDbContext : DbContext
         });
 
         ConfigureGameResults(modelBuilder, isInMemory);
+        ConfigureLeagues(modelBuilder);
     }
 
     /// <summary>
     /// Game results (published by AMP Vision). Three tables that nothing older
     /// references, plus Users.HideGameStats. Additive only.
     /// </summary>
+    private static void ConfigureLeagues(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Organization>(entity =>
+        {
+            // Database defaults so an organization inserted by the previous build (which
+            // does not know these columns) gets them, and existing rows need no rewrite.
+            // ValueGeneratedNever: this build always writes its own value, so an explicit
+            // false is stored as false rather than replaced by the default.
+            entity.Property(e => e.Type).IsRequired().HasMaxLength(20)
+                .HasDefaultValue(OrganizationTypes.Pickup).ValueGeneratedNever();
+            entity.Property(e => e.RollOverTeams).HasDefaultValue(true).ValueGeneratedNever();
+            entity.Property(e => e.RollOverRosters).HasDefaultValue(true).ValueGeneratedNever();
+            entity.Property(e => e.RollOverCaptains).HasDefaultValue(true).ValueGeneratedNever();
+            entity.Property(e => e.EnableRosterPositions).HasDefaultValue(false).ValueGeneratedNever();
+        });
+
+        modelBuilder.Entity<LeagueSeason>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.OrganizationId, e.Status });
+            // At most one current season per organization
+            entity.HasIndex(e => e.OrganizationId).IsUnique()
+                .HasFilter("\"Status\" = 'Current'")
+                .HasDatabaseName("IX_LeagueSeasons_OneCurrentPerOrganization");
+            entity.Property(e => e.Name).IsRequired().HasMaxLength(100);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(20);
+            entity.HasOne(e => e.Organization).WithMany().HasForeignKey(e => e.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<LeagueTeam>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.SeasonId, e.Name }).IsUnique();
+            entity.Property(e => e.Name).IsRequired().HasMaxLength(50);
+            entity.Property(e => e.Color).IsRequired().HasMaxLength(7);
+            entity.HasOne(e => e.Season).WithMany(s => s.Teams).HasForeignKey(e => e.SeasonId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Captain).WithMany().HasForeignKey(e => e.CaptainUserId)
+                .OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(e => e.AlternateCaptain).WithMany().HasForeignKey(e => e.AlternateCaptainUserId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<LeagueTeamMember>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.SeasonId, e.UserId }).IsUnique();   // one team per player per season
+            entity.HasIndex(e => e.UserId);
+            entity.HasOne(e => e.Team).WithMany(t => t.Members).HasForeignKey(e => e.TeamId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<LeagueSeason>().WithMany().HasForeignKey(e => e.SeasonId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.User).WithMany().HasForeignKey(e => e.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+    }
+
     private static void ConfigureGameResults(ModelBuilder modelBuilder, bool isInMemory)
     {
         modelBuilder.Entity<User>(entity =>

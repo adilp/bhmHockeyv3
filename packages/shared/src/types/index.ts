@@ -835,6 +835,9 @@ export * from './tournamentAdmin';
 // Game results (AMP Vision) - see gameResults.ts
 export * from './gameResults';
 
+// Organization types, league seasons, teams - see leagues.ts
+export * from './leagues';
+
 // Import tournament announcement types from dedicated file
 export * from './tournamentAnnouncement';
 

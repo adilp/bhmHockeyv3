@@ -182,6 +182,7 @@ builder.Services.Configure<GameResultOptions>(builder.Configuration.GetSection("
 builder.Services.AddScoped<IEventVisibility, EventVisibility>();
 builder.Services.AddScoped<IGameResultService, GameResultService>();
 builder.Services.AddScoped<IPastGameService, PastGameService>();
+builder.Services.AddScoped<ILeagueService, LeagueService>();
 
 // Login hardening: client address behind the proxy, attempt throttling, and a
 // per-address limit on the sign-in endpoints. Optional "LoginSecurity" section.

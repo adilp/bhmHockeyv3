@@ -569,6 +569,137 @@ namespace BHMHockey.Api.Migrations
                     b.ToTable("GameResults");
                 });
 
+            modelBuilder.Entity("BHMHockey.Api.Models.Entities.LeagueSeason", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("LengthGames")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_LeagueSeasons_OneCurrentPerOrganization")
+                        .HasFilter("\"Status\" = 'Current'");
+
+                    b.HasIndex("OrganizationId", "Status");
+
+                    b.ToTable("LeagueSeasons");
+                });
+
+            modelBuilder.Entity("BHMHockey.Api.Models.Entities.LeagueTeam", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("AlternateCaptainUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CaptainUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Color")
+                        .IsRequired()
+                        .HasMaxLength(7)
+                        .HasColumnType("character varying(7)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<Guid>("SeasonId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AlternateCaptainUserId");
+
+                    b.HasIndex("CaptainUserId");
+
+                    b.HasIndex("SeasonId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("LeagueTeams");
+                });
+
+            modelBuilder.Entity("BHMHockey.Api.Models.Entities.LeagueTeamMember", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("AddedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("AddedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SeasonId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("SeasonPaidAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("SeasonPaidMarkedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TeamId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TeamId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("SeasonId", "UserId")
+                        .IsUnique();
+
+                    b.ToTable("LeagueTeamMembers");
+                });
+
             modelBuilder.Entity("BHMHockey.Api.Models.Entities.Notification", b =>
                 {
                     b.Property<Guid>("Id")
@@ -665,6 +796,10 @@ namespace BHMHockey.Api.Migrations
                     b.Property<string>("Description")
                         .HasColumnType("text");
 
+                    b.Property<bool>("EnableRosterPositions")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("GroupMeLink")
                         .HasColumnType("text");
 
@@ -682,8 +817,29 @@ namespace BHMHockey.Api.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<bool>("RollOverCaptains")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("RollOverRosters")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("RollOverTeams")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<int?>("SeasonLengthGames")
+                        .HasColumnType("integer");
+
                     b.Property<List<string>>("SkillLevels")
                         .HasColumnType("jsonb");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("Pickup");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1801,6 +1957,67 @@ namespace BHMHockey.Api.Migrations
                     b.Navigation("Organization");
                 });
 
+            modelBuilder.Entity("BHMHockey.Api.Models.Entities.LeagueSeason", b =>
+                {
+                    b.HasOne("BHMHockey.Api.Models.Entities.Organization", "Organization")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Organization");
+                });
+
+            modelBuilder.Entity("BHMHockey.Api.Models.Entities.LeagueTeam", b =>
+                {
+                    b.HasOne("BHMHockey.Api.Models.Entities.User", "AlternateCaptain")
+                        .WithMany()
+                        .HasForeignKey("AlternateCaptainUserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("BHMHockey.Api.Models.Entities.User", "Captain")
+                        .WithMany()
+                        .HasForeignKey("CaptainUserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("BHMHockey.Api.Models.Entities.LeagueSeason", "Season")
+                        .WithMany("Teams")
+                        .HasForeignKey("SeasonId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("AlternateCaptain");
+
+                    b.Navigation("Captain");
+
+                    b.Navigation("Season");
+                });
+
+            modelBuilder.Entity("BHMHockey.Api.Models.Entities.LeagueTeamMember", b =>
+                {
+                    b.HasOne("BHMHockey.Api.Models.Entities.LeagueSeason", null)
+                        .WithMany()
+                        .HasForeignKey("SeasonId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BHMHockey.Api.Models.Entities.LeagueTeam", "Team")
+                        .WithMany("Members")
+                        .HasForeignKey("TeamId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("BHMHockey.Api.Models.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Team");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("BHMHockey.Api.Models.Entities.Notification", b =>
                 {
                     b.HasOne("BHMHockey.Api.Models.Entities.Event", "Event")
@@ -2213,6 +2430,16 @@ namespace BHMHockey.Api.Migrations
                     b.Navigation("Goals");
 
                     b.Navigation("PlayerLines");
+                });
+
+            modelBuilder.Entity("BHMHockey.Api.Models.Entities.LeagueSeason", b =>
+                {
+                    b.Navigation("Teams");
+                });
+
+            modelBuilder.Entity("BHMHockey.Api.Models.Entities.LeagueTeam", b =>
+                {
+                    b.Navigation("Members");
                 });
 
             modelBuilder.Entity("BHMHockey.Api.Models.Entities.Organization", b =>

@@ -1,0 +1,70 @@
+import type {
+  CreateLeagueSeasonRequest,
+  LeagueSeasonDto,
+  LeagueSeasonSummaryDto,
+  OrganizationSettingsDto,
+  UpdateLeagueSeasonRequest,
+  UpdateOrganizationSettingsRequest,
+} from '@bhmhockey/shared';
+import { apiClient } from '../client';
+
+/**
+ * Organization types and settings, league seasons, teams and captains. Every
+ * call that changes a season answers with the whole season as it now stands.
+ * A refusal is a 400 { message } (show it), 403 (not allowed) or 404.
+ */
+export const leagueService = {
+  async getSettings(orgId: string): Promise<OrganizationSettingsDto> {
+    return (await apiClient.instance.get(`/organizations/${orgId}/settings`)).data;
+  },
+  async updateSettings(orgId: string, body: UpdateOrganizationSettingsRequest): Promise<OrganizationSettingsDto> {
+    return (await apiClient.instance.put(`/organizations/${orgId}/settings`, body)).data;
+  },
+
+  async getSeasons(orgId: string): Promise<LeagueSeasonSummaryDto[]> {
+    return (await apiClient.instance.get(`/organizations/${orgId}/seasons`)).data;
+  },
+  /** Rejects with a 404 when the league has no current season. */
+  async getCurrentSeason(orgId: string): Promise<LeagueSeasonDto> {
+    return (await apiClient.instance.get(`/organizations/${orgId}/seasons/current`)).data;
+  },
+  async getSeason(seasonId: string): Promise<LeagueSeasonDto> {
+    return (await apiClient.instance.get(`/seasons/${seasonId}`)).data;
+  },
+  async createSeason(orgId: string, body: CreateLeagueSeasonRequest): Promise<LeagueSeasonDto> {
+    return (await apiClient.instance.post(`/organizations/${orgId}/seasons`, body)).data;
+  },
+  async updateSeason(seasonId: string, body: UpdateLeagueSeasonRequest): Promise<LeagueSeasonDto> {
+    return (await apiClient.instance.put(`/seasons/${seasonId}`, body)).data;
+  },
+  async archiveSeason(seasonId: string): Promise<LeagueSeasonDto> {
+    return (await apiClient.instance.post(`/seasons/${seasonId}/archive`)).data;
+  },
+
+  async createTeam(seasonId: string, name: string, color: string): Promise<LeagueSeasonDto> {
+    return (await apiClient.instance.post(`/seasons/${seasonId}/teams`, { name, color })).data;
+  },
+  async updateTeam(teamId: string, body: { name?: string; color?: string }): Promise<LeagueSeasonDto> {
+    return (await apiClient.instance.put(`/league-teams/${teamId}`, body)).data;
+  },
+  async deleteTeam(teamId: string): Promise<LeagueSeasonDto> {
+    return (await apiClient.instance.delete(`/league-teams/${teamId}`)).data;
+  },
+  async addMember(teamId: string, userId: string): Promise<LeagueSeasonDto> {
+    return (await apiClient.instance.post(`/league-teams/${teamId}/members`, { userId })).data;
+  },
+  async removeMember(teamId: string, userId: string): Promise<LeagueSeasonDto> {
+    return (await apiClient.instance.delete(`/league-teams/${teamId}/members/${userId}`)).data;
+  },
+  /** userId null clears the captain. Commissioner only. */
+  async setCaptain(teamId: string, userId: string | null): Promise<LeagueSeasonDto> {
+    return (await apiClient.instance.put(`/league-teams/${teamId}/captain`, { userId })).data;
+  },
+  /** userId null clears the alternate. The team's captains or the commissioner. */
+  async setAlternateCaptain(teamId: string, userId: string | null): Promise<LeagueSeasonDto> {
+    return (await apiClient.instance.put(`/league-teams/${teamId}/alternate-captain`, { userId })).data;
+  },
+  async setSeasonPayment(teamId: string, userId: string, paid: boolean): Promise<LeagueSeasonDto> {
+    return (await apiClient.instance.put(`/league-teams/${teamId}/members/${userId}/season-payment`, { paid })).data;
+  },
+};

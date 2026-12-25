@@ -10,6 +10,7 @@ export { notificationService } from './services/notifications';
 export { tournamentService } from './services/tournaments';
 export { adminService } from './services/admin';
 export { gameResultService } from './services/gameResults';
+export { leagueService } from './services/leagues';
 
 // Export storage
 export { authStorage } from './storage/auth';
