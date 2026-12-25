@@ -30,6 +30,22 @@ public class Organization
     // Org-wide GroupMe chat link - events fall back to this unless they set their own
     public string? GroupMeLink { get; set; }
 
+    // What the organization runs (OrganizationTypes): Pickup (every org from before
+    // leagues), Skills (a label) or League (seasons, teams, captains).
+    public string Type { get; set; } = OrganizationTypes.Pickup;
+
+    // League settings. SeasonLengthGames is the default number of games in a new
+    // season. The roll-over switches say what a new season copies from the one it
+    // replaces.
+    public int? SeasonLengthGames { get; set; }
+    public bool RollOverTeams { get; set; } = true;
+    public bool RollOverRosters { get; set; } = true;
+    public bool RollOverCaptains { get; set; } = true;
+
+    // Any organization type: the roster's position circles start as LD, RD, C, LW, RW
+    // on every line instead of numbers.
+    public bool EnableRosterPositions { get; set; } = false;
+
     // Navigation properties
     public ICollection<OrganizationSubscription> Subscriptions { get; set; } = new List<OrganizationSubscription>();
     public ICollection<Event> Events { get; set; } = new List<Event>();

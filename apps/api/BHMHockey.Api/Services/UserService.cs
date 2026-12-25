@@ -1,5 +1,6 @@
 using BHMHockey.Api.Data;
 using BHMHockey.Api.Models.DTOs;
+using BHMHockey.Api.Models.Entities;
 using BHMHockey.Api.Security;
 using Microsoft.EntityFrameworkCore;
 
@@ -275,6 +276,19 @@ public class UserService : IUserService
         _context.OrganizationAdmins.RemoveRange(adminRoles);
         _context.OrganizationAutoRosterMembers.RemoveRange(
             await _context.OrganizationAutoRosterMembers.Where(m => m.UserId == userId).ToListAsync());
+        // Off their team in any current league season, and out of its captaincy. Archived
+        // seasons keep them: that is history, like their past games.
+        _context.LeagueTeamMembers.RemoveRange(await _context.LeagueTeamMembers
+            .Where(m => m.UserId == userId && _context.LeagueSeasons.Any(s => s.Id == m.SeasonId && s.Status == LeagueSeasonStatus.Current))
+            .ToListAsync());
+        foreach (var team in await _context.LeagueTeams
+                     .Where(t => (t.CaptainUserId == userId || t.AlternateCaptainUserId == userId)
+                                 && t.Season.Status == LeagueSeasonStatus.Current)
+                     .ToListAsync())
+        {
+            if (team.CaptainUserId == userId) team.CaptainUserId = null;
+            if (team.AlternateCaptainUserId == userId) team.AlternateCaptainUserId = null;
+        }
 
         // Soft delete - deactivate the account instead of hard deleting
         user.IsActive = false;
