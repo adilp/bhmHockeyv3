@@ -20,6 +20,9 @@ import { shareOrganizationInvite } from '../../utils/share';
 import type { Organization, OrganizationMember } from '@bhmhockey/shared';
 import { OrgResultsSection } from '../../components/game-results/OrgResultsSection';
 import { getErrorMessage } from '../../utils/errors';
+import { useLeagueStore } from '../../stores/leagueStore';
+import { TeamChip } from '../../components/league/TeamChip';
+import { formatLocalDate } from '../../utils/league';
 
 export default function OrganizationDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -36,6 +39,8 @@ export default function OrganizationDetailScreen() {
   const [showMembers, setShowMembers] = useState(true);
   const [selectedMember, setSelectedMember] = useState<OrganizationMember | null>(null);
   const [showMemberDetail, setShowMemberDetail] = useState(false);
+  const orgSettings = useLeagueStore((state) => (id ? state.settings[id] : undefined));
+  const season = useLeagueStore((state) => (id ? state.currentSeason[id] : undefined));
 
   useFocusEffect(
     useCallback(() => {
@@ -50,6 +55,13 @@ export default function OrganizationDetailScreen() {
     try {
       const org = await organizationService.getById(id);
       setOrganization(org);
+
+      // Type and league: read beside the organization (not part of it, for installed apps)
+      useLeagueStore.getState().fetchSettings(id).then((settings) => {
+        if (settings?.type === 'League' && (org.isSubscribed || org.isAdmin)) {
+          useLeagueStore.getState().fetchCurrentSeason(id);
+        }
+      });
 
       // Load members for all subscribers (not just admins)
       if (org.isSubscribed || org.isAdmin) {
@@ -340,6 +352,8 @@ export default function OrganizationDetailScreen() {
           <View style={styles.titleRow}>
             <Text style={styles.title}>{organization.name}</Text>
             {isAdmin && <Badge variant="purple">Admin</Badge>}
+            {orgSettings?.type === 'League' && <Badge variant="teal">League</Badge>}
+            {orgSettings?.type === 'Skills' && <Badge variant="teal">Skills</Badge>}
           </View>
 
           <SkillLevelBadges levels={organization.skillLevels} />
@@ -362,6 +376,37 @@ export default function OrganizationDetailScreen() {
             </Text>
           </View>
         </View>
+
+        {/* League: the current season and the way into teams and schedule */}
+        {orgSettings?.type === 'League' && (organization.isSubscribed || isAdmin) && (
+          <TouchableOpacity
+            style={styles.leagueCard}
+            onPress={() => router.push(`/organizations/${id}/league`)}
+            activeOpacity={0.7}
+          >
+            <View style={styles.leagueHeader}>
+              <Text style={styles.sectionLabel}>League</Text>
+              <Ionicons name="chevron-forward" size={18} color={colors.text.muted} />
+            </View>
+            {season ? (
+              <>
+                <Text style={styles.leagueSeason} allowFontScaling={false}>{season.name}</Text>
+                <Text style={styles.leagueMeta} allowFontScaling={false}>
+                  {season.lengthGames} games · starts {formatLocalDate(season.startDate, true)}
+                </Text>
+                <View style={styles.leagueTeams}>
+                  {season.teams.map((t) => (
+                    <TeamChip key={t.id} name={t.name} color={t.color} size="small" />
+                  ))}
+                </View>
+              </>
+            ) : (
+              <Text style={styles.leagueMeta} allowFontScaling={false}>
+                {season === null ? (isAdmin ? 'No season yet. Tap to start one.' : 'No season yet.') : 'Teams, schedule and lineups'}
+              </Text>
+            )}
+          </TouchableOpacity>
+        )}
 
         {/* Game results (AMP Vision): renders nothing until results are published */}
         <OrgResultsSection organizationId={organization.id} isMember={!!(organization.isSubscribed || isAdmin)} />
@@ -478,7 +523,7 @@ export default function OrganizationDetailScreen() {
             onPress={() => router.push(`/organizations/${id}/settings`)}
           >
             <Ionicons name="settings-outline" size={20} color={colors.text.secondary} />
-            <Text style={styles.settingsButtonText}>Event Defaults</Text>
+            <Text style={styles.settingsButtonText}>Settings & Event Defaults</Text>
           </TouchableOpacity>
         )}
 
@@ -640,6 +685,32 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.text.muted,
     marginTop: spacing.xs,
+  },
+  leagueCard: {
+    backgroundColor: colors.bg.dark,
+    padding: spacing.md,
+    marginTop: spacing.sm,
+  },
+  leagueHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  leagueSeason: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.text.primary,
+  },
+  leagueMeta: {
+    fontSize: 14,
+    color: colors.text.muted,
+    marginTop: spacing.xs,
+  },
+  leagueTeams: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginTop: spacing.sm,
   },
   membersSection: {
     backgroundColor: colors.bg.dark,

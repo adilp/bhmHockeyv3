@@ -26,6 +26,7 @@ public interface ILeagueScheduleService
     Task<List<LeagueGameDto>?> ScheduleGamesAsync(Guid seasonId, ScheduleLeagueGamesRequest request, Guid callerId);
     Task<List<LeagueGameDto>?> UpdateGameAsync(Guid eventId, UpdateLeagueGameRequest request, Guid callerId);
     Task<List<LeagueGameDto>?> CancelGameAsync(Guid eventId, Guid callerId);
+    Task<List<MyLeagueGameDto>> GetMyLeagueGamesAsync(Guid callerId);
 }
 
 public class LeagueScheduleService : ILeagueScheduleService
@@ -56,6 +57,37 @@ public class LeagueScheduleService : ILeagueScheduleService
     // Read
     // =====================================================================
 
+    /// <summary>
+    /// Every league game (any season, cancelled included) in the leagues the caller belongs to
+    /// or runs, with its teams and the caller's own team in it. The app uses it to tell league
+    /// games from pickup games in its game lists, since EventDto carries no league fields.
+    /// </summary>
+    public async Task<List<MyLeagueGameDto>> GetMyLeagueGamesAsync(Guid callerId)
+    {
+        var orgIds = await _context.OrganizationSubscriptions.Where(s => s.UserId == callerId).Select(s => s.OrganizationId)
+            .Union(_context.OrganizationAdmins.Where(a => a.UserId == callerId).Select(a => a.OrganizationId))
+            .ToListAsync();
+        var games = await _context.Events.AsNoTracking()
+            .Where(e => e.LeagueSeasonId != null && e.LeagueSeason!.Organization.IsActive && orgIds.Contains(e.LeagueSeason.OrganizationId))
+            .Select(e => new
+            {
+                e.Id,
+                T1 = new LeagueTeamRefDto(e.LeagueTeam1!.Id, e.LeagueTeam1.Name, e.LeagueTeam1.Color),
+                T2 = new LeagueTeamRefDto(e.LeagueTeam2!.Id, e.LeagueTeam2.Name, e.LeagueTeam2.Color),
+            })
+            .ToListAsync();
+        var ids = games.Select(g => g.Id).ToList();
+        var mySide = await _context.EventRegistrations.AsNoTracking()
+            .Where(r => r.UserId == callerId && r.Status == "Registered" && ids.Contains(r.EventId))
+            .Select(r => new { r.EventId, r.TeamAssignment })
+            .ToListAsync();
+        var sideOf = mySide.GroupBy(r => r.EventId).ToDictionary(g => g.Key, g => g.First().TeamAssignment);
+        return games.Select(g => new MyLeagueGameDto(g.Id, g.T1, g.T2,
+            !sideOf.TryGetValue(g.Id, out var side) ? null
+            : side == LeagueLineupService.Team1Side ? g.T1
+            : side == LeagueLineupService.Team2Side ? g.T2 : null)).ToList();
+    }
+
     public async Task<List<LeagueGameDto>?> GetGamesAsync(Guid seasonId, Guid callerId)
     {
         var season = await _context.LeagueSeasons.AsNoTracking()
@@ -67,6 +99,11 @@ public class LeagueScheduleService : ILeagueScheduleService
         {
             _logger.LogWarning("Schedule read denied for season {SeasonId}: {UserId} is not a member", seasonId, callerId);
             throw new UnauthorizedAccessException("Only members of the organization can see its schedule");
+        }
+        if (!await LeagueAccess.CanSeeSeasonAsync(_context, _adminService, season, callerId))
+        {
+            _logger.LogWarning("Past season {SeasonId} schedule read denied: {UserId} is not the commissioner or a captain", seasonId, callerId);
+            throw new UnauthorizedAccessException(LeagueAccess.PastSeasonMessage);
         }
         return await ScheduleOfAsync(seasonId);
     }

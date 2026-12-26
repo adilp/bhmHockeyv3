@@ -6,6 +6,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Xunit;
 
 namespace BHMHockey.Api.Tests.Services;
@@ -204,11 +205,40 @@ public class LeagueServiceTests : IDisposable
         var first = await FirstSeason();
         var next = (await NextSeason())!;
 
-        var seasons = (await _sut.GetSeasonsAsync(_org.Id, _ann.Id))!;
+        var seasons = (await _sut.GetSeasonsAsync(_org.Id, _commish.Id))!;
         seasons.Select(s => (s.Name, s.Status)).Should().Equal(("Fall 2027", "Current"), ("Spring 2027", "Archived"));
         seasons[1].ArchivedAt.Should().NotBeNull();
         (await _sut.GetCurrentSeasonAsync(_org.Id, _ann.Id))!.Id.Should().Be(next.Id);
-        (await _sut.GetSeasonAsync(first.Id, _ann.Id))!.Status.Should().Be("Archived");
+        (await _sut.GetSeasonAsync(first.Id, _commish.Id))!.Status.Should().Be("Archived");
+    }
+
+    [Fact]
+    public async Task PastSeasonsAreForTheCommissionerAndTheCaptainsOnly()
+    {
+        var (first, _, _) = await SeasonWithTeams();   // Ann captains Bolts, Ben is the alternate; Cal and Dee play for Comets
+        var next = (await NextSeason())!;               // captains roll over
+        var newBolts = Team(next, "Bolts").Id;
+        var newComets = Team(next, "Comets").Id;
+        await _sut.SetAlternateCaptainAsync(newBolts, null, _commish.Id);
+        await _sut.SetCaptainAsync(newBolts, null, _commish.Id);   // Ann and Ben now lead nothing
+        await _sut.SetCaptainAsync(newComets, _cal.Id, _commish.Id);
+        var schedule = new LeagueScheduleService(_context, new OrganizationAdminService(_context), Mock.Of<INotificationService>(),
+            Mock.Of<INotificationPersistenceService>(), NullLogger<LeagueScheduleService>.Instance);
+
+        // the commissioner; a captain now (Cal); captains of that season (Ann, Ben)
+        foreach (var who in new[] { _commish, _cal, _ann, _ben })
+        {
+            (await _sut.GetSeasonsAsync(_org.Id, who.Id))!.Should().HaveCount(2, who.FirstName);
+            (await _sut.GetSeasonAsync(first.Id, who.Id))!.Status.Should().Be("Archived");
+            (await schedule.GetGamesAsync(first.Id, who.Id)).Should().NotBeNull();
+        }
+
+        // a player: the current season only
+        (await _sut.GetSeasonsAsync(_org.Id, _dee.Id))!.Select(x => x.Status).Should().Equal("Current");
+        (await _sut.GetSeasonAsync(next.Id, _dee.Id)).Should().NotBeNull();
+        (await ((Func<Task>)(() => _sut.GetSeasonAsync(first.Id, _dee.Id))).Should().ThrowAsync<UnauthorizedAccessException>())
+            .WithMessage(LeagueAccess.PastSeasonMessage);
+        await ((Func<Task>)(() => schedule.GetGamesAsync(first.Id, _dee.Id))).Should().ThrowAsync<UnauthorizedAccessException>();
     }
 
     [Fact]

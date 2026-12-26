@@ -6,6 +6,8 @@ import { colors, spacing, radius } from '../../theme';
 import { getPaymentBadgeInfo } from '../../utils/payment';
 import { promptAddToCalendar } from '../../utils/calendar';
 import { DraftBanner } from './DraftBanner';
+import { TeamChip } from '../league/TeamChip';
+import type { MyLeagueGameDto } from '@bhmhockey/shared';
 
 interface EventInfoTabProps {
   event: EventDto;
@@ -18,6 +20,8 @@ interface EventInfoTabProps {
   /** The game is over: no waitlist payment prompt, cost preview, calendar or cancel. A registered
    *  player who still owes keeps the pay actions (payment is still collected after a game). */
   hasEnded?: boolean;
+  /** A league game: the player's team instead of Registered, and no Cancel (the captain sets the lineup). */
+  league?: MyLeagueGameDto;
 }
 
 export function EventInfoTab({
@@ -29,6 +33,7 @@ export function EventInfoTab({
   onRefresh,
   isRefreshing = false,
   hasEnded = false,
+  league,
 }: EventInfoTabProps) {
   // Waitlist takes priority - if you're waitlisted, show waitlist payment section
   const showWaitlistPaymentCard = !hasEnded && event.amIWaitlisted && event.cost > 0;
@@ -133,12 +138,13 @@ export function EventInfoTab({
         )}
 
         {/* Status Badges Row */}
-        {(canManage || event.isRegistered || event.amIWaitlisted ||
+        {(canManage || event.isRegistered || event.amIWaitlisted || !!league?.myTeam ||
           event.visibility === 'InviteOnly') && (
           <View style={styles.statusBadgeRow}>
             {isDraft && <Badge variant="warning">Draft</Badge>}
             {canManage && <Badge variant="purple">Organizer</Badge>}
-            {event.isRegistered && <Badge variant="green">Registered</Badge>}
+            {event.isRegistered && !league && <Badge variant="green">Registered</Badge>}
+            {league?.myTeam && <TeamChip name={league.myTeam.name} color={league.myTeam.color} size="small" />}
             {event.amIWaitlisted && (
               <Badge variant="warning">
                 {event.myWaitlistPosition ? `#${event.myWaitlistPosition} Waitlist` : 'Waitlist'}
@@ -386,7 +392,7 @@ export function EventInfoTab({
       {/* ═══════════════════════════════════════════════════════════════════
           CANCEL REGISTRATION (for registered/waitlisted users)
           ═══════════════════════════════════════════════════════════════════ */}
-      {(event.isRegistered || event.amIWaitlisted) && !hasEnded && (
+      {(event.isRegistered || event.amIWaitlisted) && !hasEnded && !league && (
         <View style={styles.cancelSection}>
           <TouchableOpacity style={styles.cancelButton} onPress={onCancelRegistration}>
             <Text style={styles.cancelButtonText}>

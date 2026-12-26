@@ -172,6 +172,10 @@ public class LeaguesController : ControllerBase
     public Task<ActionResult<List<LeagueGameDto>>> CancelGame(Guid eventId) =>
         Run(nameof(CancelGame), () => _schedule.CancelGameAsync(eventId, Me()));
 
+    /// <summary>The league games in the caller's leagues, with the caller's team in each, so the app can tell them apart in game lists.</summary>
+    [HttpGet("league-games/mine")]
+    public async Task<ActionResult<List<MyLeagueGameDto>>> GetMyLeagueGames() => Ok(await _schedule.GetMyLeagueGamesAsync(Me()));
+
     // -------------------------------------------------------------- lineups
 
     /// <summary>Both teams' lineups for a league game, with pending subs and the day's bye teams (members only).</summary>
@@ -196,6 +200,11 @@ public class LeaguesController : ControllerBase
     [HttpPost("league-games/{eventId:guid}/lineup/{teamId:guid}/subs")]
     public Task<ActionResult<LeagueLineupDto>> AddSub(Guid eventId, Guid teamId, [FromBody] AddLeagueSubRequest request) =>
         Run(nameof(AddSub), () => _lineups.AddSubAsync(eventId, teamId, request, Me()));
+
+    /// <summary>Goalies the game's captains (or the commissioner) can sub in, by name. Names only.</summary>
+    [HttpGet("league-games/{eventId:guid}/goalies")]
+    public Task<ActionResult<List<LeaguePersonDto>>> SearchGoalies(Guid eventId, [FromQuery] string? query) =>
+        Run(nameof(SearchGoalies), () => _lineups.SearchGoaliesAsync(eventId, query, Me()));
 
     /// <summary>Approve a pending sub (the other team's captains or the commissioner). The sub is told.</summary>
     [HttpPost("league-subs/{subId:guid}/approve")]

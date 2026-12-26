@@ -42,6 +42,8 @@ interface DraggableRosterProps {
   readOnly?: boolean;
   /** Slot position labels (maps slot index to position label like "C", "LW", etc.) */
   slotPositionLabels?: Record<number, string>;
+  /** The org pre-fills positions: tapping past the last position goes back to the first instead of to a number. */
+  positionCycleWraps?: boolean;
   /** Callback when a slot label is tapped (only called when canManage=true) */
   onSlotLabelChange?: (slotIndex: number, newLabel: string | null) => void;
   /** When true, shows payment status indicators for unpaid players instead of badges */
@@ -296,6 +298,7 @@ export function DraggableRoster({
   onRosterChange,
   readOnly = false,
   slotPositionLabels,
+  positionCycleWraps = false,
   onSlotLabelChange,
   canManage = false,
   onDragStateChange,
@@ -329,7 +332,8 @@ export function DraggableRoster({
       if (!currentLabel) return POSITION_CYCLE[0];
       const currentIndex = POSITION_CYCLE.indexOf(currentLabel as typeof POSITION_CYCLE[number]);
       const isLastOrUnknown = currentIndex === -1 || currentIndex === POSITION_CYCLE.length - 1;
-      return isLastOrUnknown ? null : POSITION_CYCLE[currentIndex + 1];
+      if (isLastOrUnknown) return positionCycleWraps ? POSITION_CYCLE[0] : null;
+      return POSITION_CYCLE[currentIndex + 1];
     })();
 
     // Update ref immediately so the next rapid tap reads the correct value
@@ -338,7 +342,7 @@ export function DraggableRoster({
       : { ...labelsRef.current, [slotIndex]: nextLabel };
 
     onSlotLabelChange(slotIndex, nextLabel);
-  }, [onSlotLabelChange]);
+  }, [onSlotLabelChange, positionCycleWraps]);
 
   // Build slots (memoized for performance)
   const slots = useMemo(() => buildRosterSlots(registrations), [registrations]);

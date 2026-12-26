@@ -83,6 +83,10 @@ public record SetSeasonPaymentRequest(bool Paid);
 
 public record LeagueTeamRefDto(Guid Id, string Name, string Color);
 
+/// <summary>A league game in one of the caller's leagues, as the app's game lists need it.
+/// MyTeam is the team the caller plays for in that game (lineup or sub), else null.</summary>
+public record MyLeagueGameDto(Guid EventId, LeagueTeamRefDto Team1, LeagueTeamRefDto Team2, LeagueTeamRefDto? MyTeam);
+
 public record LeagueGameDto(
     Guid EventId, Guid SeasonId,
     int GameNumber,                 // 1..n in date order, cancelled games left out of the count

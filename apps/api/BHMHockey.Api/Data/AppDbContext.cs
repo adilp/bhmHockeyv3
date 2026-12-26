@@ -45,6 +45,7 @@ public class AppDbContext : DbContext
     public DbSet<LeagueTeam> LeagueTeams { get; set; }
     public DbSet<LeagueTeamMember> LeagueTeamMembers { get; set; }
     public DbSet<LeagueSubRequest> LeagueSubRequests { get; set; }
+    public DbSet<UserGameReminder> UserGameReminders { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -739,6 +740,14 @@ public class AppDbContext : DbContext
 
         ConfigureGameResults(modelBuilder, isInMemory);
         ConfigureLeagues(modelBuilder);
+
+        // A person's own game reminder (one row per user, none = off)
+        modelBuilder.Entity<UserGameReminder>(entity =>
+        {
+            entity.HasKey(e => e.UserId);
+            entity.HasOne(e => e.User).WithOne().HasForeignKey<UserGameReminder>(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => e.Enabled).HasFilter("\"Enabled\" = true");
+        });
     }
 
     /// <summary>

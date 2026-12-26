@@ -12,6 +12,7 @@ jest.mock('@bhmhockey/api-client', () => ({
   badgeService: {},
   tournamentService: {},
   gameResultService: {},
+  leagueService: {},
 }));
 
 jest.mock('expo-router', () => ({ router: { push: jest.fn(), replace: jest.fn(), back: jest.fn() } }));
@@ -20,6 +21,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { useEventStore } from '../../stores/eventStore';
 import { useNotificationStore } from '../../stores/notificationStore';
 import { useOrganizationStore } from '../../stores/organizationStore';
+import { useLeagueStore } from '../../stores/leagueStore';
 import { clearCachedData, clearCachedDataOnSignOut } from '../../stores/clearOnSignOut';
 
 const someGame = { id: 'event-1', name: "Someone else's game" } as any;
@@ -28,6 +30,7 @@ function fillStores() {
   useEventStore.setState({ events: [someGame], myRegistrations: [someGame], selectedEvent: someGame, error: 'old error' });
   useOrganizationStore.setState({ organizations: [{ id: 'org-1' } as any] });
   useNotificationStore.setState({ unreadCount: 4 });
+  useLeagueStore.setState({ myGames: { 'event-1': { eventId: 'event-1' } as any }, myGamesLoaded: true, lineups: { 'event-1': {} as any } });
 }
 
 function expectStoresEmpty() {
@@ -37,6 +40,9 @@ function expectStoresEmpty() {
   expect(useEventStore.getState().error).toBeNull();
   expect(useOrganizationStore.getState().organizations).toEqual([]);
   expect(useNotificationStore.getState().unreadCount).toBe(0);
+  expect(useLeagueStore.getState().myGames).toEqual({});
+  expect(useLeagueStore.getState().myGamesLoaded).toBe(false);
+  expect(useLeagueStore.getState().lineups).toEqual({});
 }
 
 describe('cached data and signing out', () => {

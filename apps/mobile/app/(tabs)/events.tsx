@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useEventStore } from '../../stores/eventStore';
+import { useLeagueStore } from '../../stores/leagueStore';
 import { useAuthStore } from '../../stores/authStore';
 import type { UserRole } from '@bhmhockey/shared';
 import { EventCard, EmptyState } from '../../components';
@@ -69,6 +70,8 @@ export default function EventsScreen() {
 
   useEffect(() => {
     fetchEvents();
+    // which games are league games (no roster count on their cards)
+    if (useAuthStore.getState().isAuthenticated) useLeagueStore.getState().fetchMyGames();
   }, []);
 
   // Past games come from a separate endpoint - fetch when the filter is opened

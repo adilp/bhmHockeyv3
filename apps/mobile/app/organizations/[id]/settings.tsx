@@ -20,7 +20,8 @@ import { Picker } from '@react-native-picker/picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { datePickerProps } from '../../../utils/pickerTheme';
 import { organizationService } from '@bhmhockey/api-client';
-import type { Organization, EventVisibility } from '@bhmhockey/shared';
+import type { Organization, EventVisibility, OrganizationType } from '@bhmhockey/shared';
+import { useLeagueStore } from '../../../stores/leagueStore';
 import { isValidGroupMeLink, GROUPME_LINK_ERROR } from '../../../utils/groupme';
 import { colors, spacing, radius } from '../../../theme';
 import { getErrorMessage } from '../../../utils/errors';
@@ -63,6 +64,15 @@ export default function OrganizationSettingsScreen() {
   // Matches the global default when the org has never expressed a preference
   const [defaultStartAsDraft, setDefaultStartAsDraft] = useState(true);
   const [groupMeLink, setGroupMeLink] = useState('');
+
+  // Organization type and league settings (served beside the organization, not on it)
+  const [orgType, setOrgType] = useState<OrganizationType>('Pickup');
+  const [enableRosterPositions, setEnableRosterPositions] = useState(false);
+  const [seasonLengthGames, setSeasonLengthGames] = useState('');
+  const [rollOverTeams, setRollOverTeams] = useState(true);
+  const [rollOverRosters, setRollOverRosters] = useState(true);
+  const [rollOverCaptains, setRollOverCaptains] = useState(true);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   // UI state
   const [showDayPicker, setShowDayPicker] = useState(false);
@@ -112,6 +122,17 @@ export default function OrganizationSettingsScreen() {
       setDefaultShowWaitlistBeforePublish(org.defaultShowWaitlistBeforePublish ?? false);
       setDefaultStartAsDraft(org.defaultStartAsDraft ?? true);
       setGroupMeLink(org.groupMeLink ?? '');
+
+      const settings = await useLeagueStore.getState().fetchSettings(id);
+      if (settings) {
+        setOrgType(settings.type);
+        setEnableRosterPositions(settings.enableRosterPositions);
+        setSeasonLengthGames(settings.seasonLengthGames != null ? String(settings.seasonLengthGames) : '');
+        setRollOverTeams(settings.rollOverTeams);
+        setRollOverRosters(settings.rollOverRosters);
+        setRollOverCaptains(settings.rollOverCaptains);
+        setSettingsLoaded(true);
+      }
     } catch (error) {
       Alert.alert('Error', getErrorMessage(error, 'Failed to load organization'));
       router.back();
@@ -178,6 +199,14 @@ export default function OrganizationSettingsScreen() {
       }
     }
 
+    if (orgType === 'League' && seasonLengthGames.trim()) {
+      const games = parseInt(seasonLengthGames, 10);
+      if (isNaN(games) || games < 1 || games > 52) {
+        Alert.alert('Error', 'Games per season must be between 1 and 52');
+        return false;
+      }
+    }
+
     // GroupMe link validation (if provided)
     if (groupMeLink.trim() && !isValidGroupMeLink(groupMeLink)) {
       Alert.alert('Error', GROUPME_LINK_ERROR);
@@ -215,7 +244,23 @@ export default function OrganizationSettingsScreen() {
         groupMeLink: groupMeLink.trim(),
       });
 
-      Alert.alert('Success', 'Event defaults updated successfully', [
+      // Only when it was read: never overwrite settings this screen could not load
+      if (settingsLoaded) {
+        const saved = await useLeagueStore.getState().saveSettings(id, {
+          type: orgType,
+          enableRosterPositions,
+          rollOverTeams,
+          rollOverRosters,
+          rollOverCaptains,
+          ...(seasonLengthGames.trim() ? { seasonLengthGames: parseInt(seasonLengthGames, 10) } : {}),
+        });
+        if (!saved) {
+          Alert.alert('Error', useLeagueStore.getState().error ?? 'Failed to save the organization settings');
+          return;
+        }
+      }
+
+      Alert.alert('Success', 'Settings saved', [
         { text: 'OK', onPress: () => router.back() }
       ]);
     } catch (error) {
@@ -234,7 +279,7 @@ export default function OrganizationSettingsScreen() {
       <>
         <Stack.Screen
           options={{
-            title: 'Event Defaults',
+            title: 'Settings',
             headerBackTitle: 'Back',
             headerStyle: { backgroundColor: colors.bg.dark },
             headerTintColor: colors.text.primary,
@@ -251,7 +296,7 @@ export default function OrganizationSettingsScreen() {
     <>
       <Stack.Screen
         options={{
-          title: 'Event Defaults',
+          title: 'Settings',
           headerBackTitle: 'Back',
           headerStyle: { backgroundColor: colors.bg.dark },
           headerTintColor: colors.text.primary,
@@ -268,6 +313,88 @@ export default function OrganizationSettingsScreen() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         >
+          {settingsLoaded && (
+            <>
+              <Text style={styles.sectionTitle} allowFontScaling={false}>Organization</Text>
+              <View style={styles.field}>
+                <Text style={styles.label}>Type</Text>
+                <View style={styles.typeRow}>
+                  {(['Pickup', 'Skills', 'League'] as OrganizationType[]).map((t) => (
+                    <TouchableOpacity
+                      key={t}
+                      style={[styles.typeOption, orgType === t && styles.typeOptionOn]}
+                      onPress={() => setOrgType(t)}
+                    >
+                      <Text style={[styles.typeText, orgType === t && styles.typeTextOn]} allowFontScaling={false}>{t}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <Text style={styles.fieldHint} allowFontScaling={false}>
+                  {orgType === 'Pickup' && 'Games players sign up for, with rosters, payments and reminders.'}
+                  {orgType === 'Skills' && 'Skills sessions. Works like Pickup for now.'}
+                  {orgType === 'League' && 'Seasons with teams and captains. The commissioner posts the schedule and captains set the lineups. Fees are paid for the season.'}
+                </Text>
+              </View>
+
+              <View style={styles.field}>
+                <View style={styles.switchRow}>
+                  <Text style={styles.switchLabel} allowFontScaling={false}>Enable roster positions</Text>
+                  <Switch
+                    value={enableRosterPositions}
+                    onValueChange={setEnableRosterPositions}
+                    trackColor={{ false: colors.bg.hover, true: colors.primary.teal }}
+                    thumbColor={enableRosterPositions ? colors.text.primary : colors.text.muted}
+                  />
+                </View>
+                <Text style={styles.fieldHint} allowFontScaling={false}>
+                  Roster circles start as LD, RD, C, LW, RW on every line instead of numbers. Tap a circle to change it.
+                </Text>
+              </View>
+
+              {orgType === 'League' && (
+                <>
+                  <View style={styles.field}>
+                    <Text style={styles.label}>Games per season</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={seasonLengthGames}
+                      onChangeText={setSeasonLengthGames}
+                      placeholder="e.g. 9"
+                      placeholderTextColor={colors.text.muted}
+                      keyboardType="number-pad"
+                      inputAccessoryViewID={inputAccessoryViewID}
+                    />
+                    <Text style={styles.fieldHint} allowFontScaling={false}>
+                      A new season starts with this many games (confirmed when it is added). Breaks between games are fine.
+                    </Text>
+                  </View>
+                  <Text style={styles.label}>Into the next season, carry over</Text>
+                  {([
+                    ['Teams and colors', rollOverTeams, setRollOverTeams, true],
+                    ['Rosters', rollOverRosters, setRollOverRosters, rollOverTeams],
+                    ['Captains', rollOverCaptains, setRollOverCaptains, rollOverTeams],
+                  ] as const).map(([label, value, setter, enabled]) => (
+                    <View key={label} style={[styles.switchRow, { marginBottom: spacing.sm }, !enabled && { opacity: 0.5 }]}>
+                      <Text style={styles.switchLabel} allowFontScaling={false}>{label}</Text>
+                      <Switch
+                        value={value && enabled}
+                        disabled={!enabled}
+                        onValueChange={setter}
+                        trackColor={{ false: colors.bg.hover, true: colors.primary.teal }}
+                        thumbColor={value && enabled ? colors.text.primary : colors.text.muted}
+                      />
+                    </View>
+                  ))}
+                  <Text style={[styles.fieldHint, { marginBottom: spacing.lg }]} allowFontScaling={false}>
+                    Rosters and captains carry over only with their teams. Everyone starts a season unpaid.
+                  </Text>
+                </>
+              )}
+
+              <Text style={styles.sectionTitle} allowFontScaling={false}>Event Defaults</Text>
+            </>
+          )}
+
           {/* Explanation */}
           <View style={styles.explanationBox}>
             <Text style={styles.explanationText}>
@@ -468,7 +595,7 @@ export default function OrganizationSettingsScreen() {
             {isSaving ? (
               <ActivityIndicator color={colors.bg.darkest} />
             ) : (
-              <Text style={styles.saveButtonText}>Save Defaults</Text>
+              <Text style={styles.saveButtonText}>Save</Text>
             )}
           </TouchableOpacity>
 
@@ -563,6 +690,39 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: colors.bg.darkest,
+  },
+  sectionTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.text.muted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: spacing.sm,
+  },
+  typeRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  typeOption: {
+    flex: 1,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border.default,
+    backgroundColor: colors.bg.elevated,
+    alignItems: 'center',
+  },
+  typeOptionOn: {
+    borderColor: colors.primary.teal,
+    backgroundColor: colors.subtle.teal,
+  },
+  typeText: {
+    fontSize: 15,
+    color: colors.text.secondary,
+    fontWeight: '600',
+  },
+  typeTextOn: {
+    color: colors.primary.teal,
   },
   explanationBox: {
     backgroundColor: colors.bg.dark,

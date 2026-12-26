@@ -29,6 +29,7 @@ public interface ILeagueLineupService
     Task<LeagueLineupDto?> ApproveSubAsync(Guid subRequestId, Guid callerId);
     Task<LeagueLineupDto?> DeclineSubAsync(Guid subRequestId, Guid callerId);
     Task<LeagueLineupDto?> WithdrawSubAsync(Guid subRequestId, Guid callerId);
+    Task<List<LeaguePersonDto>?> SearchGoaliesAsync(Guid eventId, string? query, Guid callerId);
 }
 
 public class LeagueLineupService : ILeagueLineupService
@@ -36,6 +37,7 @@ public class LeagueLineupService : ILeagueLineupService
     public const string Team1Side = "Black";
     public const string Team2Side = "White";
     public const int LineupMax = 40;
+    public const int GoalieSearchMax = 20;
 
     private readonly AppDbContext _context;
     private readonly IOrganizationAdminService _adminService;
@@ -221,6 +223,46 @@ public class LeagueLineupService : ILeagueLineupService
     // =====================================================================
     // Subs
     // =====================================================================
+
+    /// <summary>
+    /// Goalies a captain can sub in: any active account with goalie in its profile, matched by
+    /// name (two letters or more), less anyone already in this game or on either playing team.
+    /// Names only - never an email. The game's captains and the commissioner may search.
+    /// </summary>
+    public async Task<List<LeaguePersonDto>?> SearchGoaliesAsync(Guid eventId, string? query, Guid callerId)
+    {
+        var game = await LoadAsync(eventId);
+        if (game == null) return null;
+        var isCaptain = new[] { game.Team1, game.Team2 }.Any(t => t.CaptainUserId == callerId || t.AlternateCaptainUserId == callerId);
+        if (!isCaptain && !await _adminService.IsUserAdminAsync(game.Season.OrganizationId, callerId))
+        {
+            _logger.LogWarning("Goalie search denied for {EventId}: {UserId} is not a captain in the game", eventId, callerId);
+            throw new UnauthorizedAccessException("Only the captains of the two teams or the commissioner can look for a goalie sub");
+        }
+
+        var q = (query ?? "").Trim().ToLower();
+        if (q.Length < 2) return new List<LeaguePersonDto>();
+
+        var excluded = game.Team1.Members.Select(m => m.UserId).Concat(game.Team2.Members.Select(m => m.UserId)).ToHashSet();
+        var playing = await _context.EventRegistrations.AsNoTracking()
+            .Where(r => r.EventId == eventId && r.Status == "Registered").Select(r => r.UserId).ToListAsync();
+        excluded.UnionWith(playing);
+
+        // Names are matched in the database; the goalie test (a JSON column) on the matches
+        var matches = await _context.Users.AsNoTracking()
+            .Where(u => u.IsActive && !u.IsGhostPlayer &&
+                        (u.FirstName.ToLower().Contains(q) || u.LastName.ToLower().Contains(q) ||
+                         (u.FirstName + " " + u.LastName).ToLower().Contains(q)))
+            .OrderBy(u => u.FirstName).ThenBy(u => u.LastName)
+            .Take(200)
+            .ToListAsync();
+        return matches
+            .Where(u => !excluded.Contains(u.Id) && u.Positions != null &&
+                        u.Positions.Keys.Any(k => k.Equals("goalie", StringComparison.OrdinalIgnoreCase)))
+            .Take(GoalieSearchMax)
+            .Select(u => new LeaguePersonDto(u.Id, u.FirstName, u.LastName))
+            .ToList();
+    }
 
     public async Task<LeagueLineupDto?> AddSubAsync(Guid eventId, Guid teamId, AddLeagueSubRequest request, Guid callerId)
     {

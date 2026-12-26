@@ -1,10 +1,19 @@
-import type { User, UpdateUserProfileRequest, UserBadgeDto, UpdateBadgeOrderRequest, UncelebratedBadgeDto, MyTournamentsResponseDto, UserTournamentsFilter, UpcomingTournamentMatchDto } from '@bhmhockey/shared';
+import type { GameReminderSettingsDto, UpdateGameReminderRequest, User, UpdateUserProfileRequest, UserBadgeDto, UpdateBadgeOrderRequest, UncelebratedBadgeDto, MyTournamentsResponseDto, UserTournamentsFilter, UpcomingTournamentMatchDto } from '@bhmhockey/shared';
 import { apiClient } from '../client';
 
 /**
  * User service for profile management
  */
 export const userService = {
+  /** The signed-in person's game reminder (off, with defaults, until they set it). */
+  async getGameReminder(): Promise<GameReminderSettingsDto> {
+    return (await apiClient.instance.get<GameReminderSettingsDto>('/users/me/game-reminder')).data;
+  },
+
+  async updateGameReminder(body: UpdateGameReminderRequest): Promise<GameReminderSettingsDto> {
+    return (await apiClient.instance.put<GameReminderSettingsDto>('/users/me/game-reminder', body)).data;
+  },
+
   /**
    * Get current user profile
    */

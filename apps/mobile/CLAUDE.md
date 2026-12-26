@@ -40,6 +40,13 @@ npx expo start                 # Or directly in apps/mobile
 /events/[id]         → Event detail
 /events/create       → Create event modal
 /organizations/[id]  → Organization detail
+/organizations/[id]/league                 → League: current season, teams, commissioner actions
+/organizations/[id]/league/season          → Start a season (or edit one: ?seasonId=)
+/organizations/[id]/league/team/[teamId]   → A team: players, captain, alternate, season payment
+/organizations/[id]/league/schedule        → The season's games, each day's bye
+/organizations/[id]/league/schedule-entry  → Post games in a batch (or move one: ?eventId=)
+/organizations/[id]/league/past            → Past seasons (listed only to the commissioner and captains)
+/organizations/[id]/league/past/[seasonId] → One past season, read-only: teams, rosters, schedule
 ```
 
 ## Critical Patterns
@@ -149,6 +156,13 @@ export default function MyScreen() {
 ```
 
 **Why:** Custom headers cause double headers, inconsistent styling, and break native gestures (swipe back).
+
+### Leagues (`stores/leagueStore.ts`, `components/league/`, `utils/league.ts`)
+- A league game is an ordinary game (`/events/[id]`), but `EventDto` carries nothing about leagues. The app knows one by `useLeagueStore().myGames[eventId]` (from `GET /league-games/mine`, loaded on the Home and Events tabs and on opening a game). Such a game shows a Lineups tab (`LeagueLineupTab`) instead of the pickup roster, no sign-up footer, no Cancel, no pickup Edit, and its card shows the player's team instead of Black/White and no roster count.
+- Organization type and league settings come from `GET /organizations/{id}/settings` (`fetchSettings`), never from `Organization`. The roster reads `enableRosterPositions` from there to pre-fill LD, RD, C, LW, RW (`withDefaultPositionLabels`).
+- Past seasons: the app shows "Past Seasons" only when `GET /organizations/{id}/seasons` lists an archived one; the server decides who sees them (commissioner and captains), the app never filters by role.
+- The Profile tab's Game Reminder (`components/GameReminderSettings.tsx`, `stores/gameReminderStore.ts`) saves as it is changed and stays hidden until the server answers.
+- League dates and times are Central wall-clock strings ("2027-02-28", "14:15"): format them with `formatLocalDate` / `formatLocalTime`, never through `new Date()` in the phone's zone.
 
 ## Common Gotchas
 
