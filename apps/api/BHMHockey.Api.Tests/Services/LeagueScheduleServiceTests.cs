@@ -200,16 +200,44 @@ public class LeagueScheduleServiceTests : IDisposable
     [Fact]
     public async Task OnlyTheCommissionerSchedulesMembersReadAndAnArchivedSeasonIsClosed()
     {
-        await ThreeWeeks();
+        var three = (await ThreeWeeks())!;
         await ((Func<Task>)(() => _sut.ScheduleGamesAsync(_season, new(new() { Game(new DateOnly(2027, 4, 4), "14:00", _bolts, _comets) }), _ann.Id)))
             .Should().ThrowAsync<UnauthorizedAccessException>();
         await ((Func<Task>)(() => _sut.GetGamesAsync(_season, _outsider.Id))).Should().ThrowAsync<UnauthorizedAccessException>();
         (await _sut.GetGamesAsync(_season, _ann.Id))!.Should().HaveCount(3);
         (await _sut.GetGamesAsync(Guid.NewGuid(), _ann.Id)).Should().BeNull();
 
+        foreach (var g in three) await _sut.CancelGameAsync(g.EventId, _commish.Id);   // a season ends only with no games left
         await _leagues.ArchiveSeasonAsync(_season, _commish.Id);
         var act = () => _sut.ScheduleGamesAsync(_season, new(new() { Game(new DateOnly(2027, 4, 4), "14:00", _bolts, _comets) }), _commish.Id);
         (await act.Should().ThrowAsync<InvalidOperationException>()).WithMessage("Spring 2027 is archived and can no longer be changed");
+    }
+
+    [Fact]
+    public async Task ASeasonEndsOnlyOnceEveryGameIsPlayedOrCancelledOneAtATime()
+    {
+        var games = (await ThreeWeeks())!;
+        var archive = () => _leagues.ArchiveSeasonAsync(_season, _commish.Id);
+        var next = () => _leagues.CreateSeasonAsync(_org.Id, new CreateLeagueSeasonRequest("Fall 2027", new DateOnly(2027, 9, 12), null, true), _commish.Id);
+
+        // neither way of ending the season works while games are left
+        (await archive.Should().ThrowAsync<InvalidOperationException>())
+            .WithMessage("Spring 2027 still has 3 games to play. Cancel each remaining game on the schedule before ending the season");
+        (await next.Should().ThrowAsync<InvalidOperationException>())
+            .WithMessage("Spring 2027 still has 3 games to play. Cancel each remaining game on the schedule before ending the season");
+        (await _context.LeagueSeasons.SingleAsync(x => x.Id == _season)).Status.Should().Be("Current");
+        (await _context.Events.CountAsync(e => e.LeagueSeasonId == _season && e.Status == "Cancelled")).Should().Be(0);
+
+        await _sut.CancelGameAsync(games[0].EventId, _commish.Id);
+        await _sut.CancelGameAsync(games[1].EventId, _commish.Id);
+        (await archive.Should().ThrowAsync<InvalidOperationException>()).WithMessage("Spring 2027 still has 1 game to play*");
+
+        // a game that has been played counts as done
+        var last = await _context.Events.SingleAsync(e => e.Id == games[2].EventId);
+        last.EventDate = DateTime.UtcNow.AddDays(-1);
+        await _context.SaveChangesAsync();
+        (await next())!.Name.Should().Be("Fall 2027");
+        (await _context.LeagueSeasons.SingleAsync(x => x.Id == _season)).Status.Should().Be("Archived");
     }
 
     // ------------------------------------------------------- move, cancel

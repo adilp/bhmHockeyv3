@@ -1,5 +1,7 @@
 import {
   addDays,
+  gamesLeftMessage,
+  remainingGames,
   canRunTeam,
   defaultLineupPosition,
   formatLocalDate,
@@ -159,5 +161,25 @@ describe('adding games after some are posted', () => {
     const fourth = nextScheduleRow([all[2]], teams, '2027-02-28', 2);
     expect(pairKey([fourth.team1Id, fourth.team2Id])).toBe(pairKey([all[0].team1Id, all[0].team2Id]));
     expect(fourth.date).toBe('2027-03-21');
+  });
+});
+
+describe('ending a season', () => {
+  const now = new Date('2027-03-01T00:00:00Z');
+  const game = (startsAt: string, status: 'Published' | 'Cancelled' = 'Published', durationMinutes = 60) => ({ startsAt, status, durationMinutes });
+
+  it('counts the games not cancelled and not over, a game in progress included', () => {
+    expect(remainingGames([
+      game('2027-02-21T20:15:00Z'),                 // played
+      game('2027-02-28T23:30:00Z'),                 // still on until 00:30
+      game('2027-03-07T19:00:00Z'),                 // ahead
+      game('2027-03-14T19:00:00Z', 'Cancelled'),    // cancelled
+    ], now)).toBe(2);
+    expect(remainingGames([], now)).toBe(0);
+  });
+
+  it('says how many are left', () => {
+    expect(gamesLeftMessage('Spring 2027', 1)).toBe('Spring 2027 still has 1 game to play. Cancel each remaining game on the schedule before ending the season.');
+    expect(gamesLeftMessage('Spring 2027', 3)).toContain('3 games');
   });
 });

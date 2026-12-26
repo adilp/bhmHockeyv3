@@ -1,4 +1,5 @@
 import type {
+  LeagueGameDto,
   LeagueSeasonDto,
   LeagueTeamDto,
   LeagueTeamMemberDto,
@@ -241,4 +242,22 @@ export function canRunTeam(season: Pick<LeagueSeasonDto, 'canManage'>, team: Pic
 
 export function fullName(p: { firstName: string; lastName: string }): string {
   return `${p.firstName} ${p.lastName}`.trim();
+}
+
+// ---------------------------------------------------------------- ending a season
+
+/**
+ * The season's games still to be played: not cancelled and not over (start plus length
+ * still ahead). A season can't end while there are any; the server says the same.
+ */
+export function remainingGames(games: Pick<LeagueGameDto, 'status' | 'startsAt' | 'durationMinutes'>[], now: Date = new Date()): number {
+  return games.filter((g) => {
+    if (g.status === 'Cancelled') return false;
+    const start = new Date(g.startsAt.endsWith('Z') ? g.startsAt : `${g.startsAt}Z`).getTime();
+    return start + Math.max(g.durationMinutes, 0) * 60_000 >= now.getTime();
+  }).length;
+}
+
+export function gamesLeftMessage(seasonName: string, left: number): string {
+  return `${seasonName} still has ${left} ${left === 1 ? 'game' : 'games'} to play. Cancel each remaining game on the schedule before ending the season.`;
 }
