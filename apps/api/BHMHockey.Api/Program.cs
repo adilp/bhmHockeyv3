@@ -158,6 +158,7 @@ builder.Services.AddScoped<IEventService, EventService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<IWaitlistService, WaitlistService>();
 builder.Services.AddScoped<IEventReminderService, EventReminderService>();
+builder.Services.AddScoped<IGameReminderService, GameReminderService>();
 builder.Services.AddScoped<INotificationPersistenceService, NotificationPersistenceService>();
 builder.Services.AddScoped<IBadgeService, BadgeService>();
 builder.Services.AddScoped<ITournamentService, TournamentService>();
@@ -196,6 +197,7 @@ builder.Services.AddHostedService<EventReminderBackgroundService>();
 builder.Services.AddHostedService<NotificationCleanupBackgroundService>();
 builder.Services.AddHostedService<RosterPublishBackgroundService>();
 builder.Services.AddHostedService<NotFullGameReminderBackgroundService>();
+builder.Services.AddHostedService<GameReminderBackgroundService>();
 
 // Health Checks
 builder.Services.AddHealthChecks()

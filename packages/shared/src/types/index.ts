@@ -569,7 +569,12 @@ export type NotificationType =
   | 'not_full_reminder'
   | 'join_request'
   | 'join_request_approved'
-  | 'join_request_denied';
+  | 'join_request_denied'
+  | 'game_day_reminder'
+  | 'league_schedule'
+  | 'league_game_cancelled'
+  | 'league_sub_requested'
+  | 'league_sub_approved';
 
 export interface Notification {
   id: string;

@@ -343,6 +343,13 @@ function RootLayoutContent() {
         <Stack.Screen name="organizations/[id]" options={{ title: 'Organization' }} />
         <Stack.Screen name="organizations/edit" options={{ title: 'Edit Organization' }} />
         <Stack.Screen name="organizations/[id]/leaderboard" options={{ title: 'Leaderboard' }} />
+        <Stack.Screen name="organizations/[id]/league/index" options={{ title: 'League' }} />
+        <Stack.Screen name="organizations/[id]/league/season" options={{ title: 'Season' }} />
+        <Stack.Screen name="organizations/[id]/league/schedule" options={{ title: 'Schedule' }} />
+        <Stack.Screen name="organizations/[id]/league/schedule-entry" options={{ title: 'Add Games' }} />
+        <Stack.Screen name="organizations/[id]/league/team/[teamId]" options={{ title: 'Team' }} />
+        <Stack.Screen name="organizations/[id]/league/past/index" options={{ title: 'Past Seasons' }} />
+        <Stack.Screen name="organizations/[id]/league/past/[seasonId]" options={{ title: 'Past Season' }} />
         <Stack.Screen name="players/[id]" options={{ title: 'Player' }} />
         {/* Tournament screens */}
         <Stack.Screen name="tournaments/create" options={{ title: 'Create Tournament' }} />

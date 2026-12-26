@@ -121,8 +121,12 @@ public class LeagueService : ILeagueService
         if (!await _context.Organizations.AnyAsync(o => o.Id == organizationId && o.IsActive)) return null;
         await RequireMemberAsync(organizationId, callerId);
 
+        // Past seasons only for the commissioner and captains (see LeagueAccess)
+        var seesAll = await LeagueAccess.SeesAllPastSeasonsAsync(_context, _adminService, organizationId, callerId);
         return await _context.LeagueSeasons.AsNoTracking()
             .Where(s => s.OrganizationId == organizationId)
+            .Where(s => seesAll || s.Status == LeagueSeasonStatus.Current ||
+                        s.Teams.Any(t => t.CaptainUserId == callerId || t.AlternateCaptainUserId == callerId))
             .OrderByDescending(s => s.Status == LeagueSeasonStatus.Current).ThenByDescending(s => s.StartDate)
             .Select(s => new LeagueSeasonSummaryDto(s.Id, s.Name, s.StartDate, s.LengthGames, s.Status,
                 s.Teams.Count, s.CreatedAt, s.ArchivedAt))
@@ -141,10 +145,15 @@ public class LeagueService : ILeagueService
 
     public async Task<LeagueSeasonDto?> GetSeasonAsync(Guid seasonId, Guid callerId)
     {
-        var orgId = await _context.LeagueSeasons.Where(s => s.Id == seasonId && s.Organization.IsActive)
-            .Select(s => (Guid?)s.OrganizationId).FirstOrDefaultAsync();
-        if (orgId == null) return null;
-        await RequireMemberAsync(orgId.Value, callerId);
+        var season = await _context.LeagueSeasons.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == seasonId && s.Organization.IsActive);
+        if (season == null) return null;
+        await RequireMemberAsync(season.OrganizationId, callerId);
+        if (!await LeagueAccess.CanSeeSeasonAsync(_context, _adminService, season, callerId))
+        {
+            _logger.LogWarning("Past season {SeasonId} read denied: {UserId} is not the commissioner or a captain", seasonId, callerId);
+            throw new UnauthorizedAccessException(LeagueAccess.PastSeasonMessage);
+        }
         return await ReadSeasonAsync(seasonId, callerId);
     }
 

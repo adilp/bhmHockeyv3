@@ -5,6 +5,9 @@ import { SkillLevelDots } from './SkillLevelDots';
 import { OrgAvatar } from './OrgAvatar';
 import type { EventDto, GameResultSummaryDto, SkillLevel } from '@bhmhockey/shared';
 import { getSelfPaymentBadgeInfo } from '../utils/payment';
+import { useLeagueStore } from '../stores/leagueStore';
+import { TeamChip } from './league/TeamChip';
+import type { MyLeagueGameDto } from '@bhmhockey/shared';
 
 export type EventCardVariant = 'available' | 'registered' | 'waitlisted' | 'organizing';
 
@@ -61,6 +64,8 @@ function formatDateTime(dateString: string): { date: string; time: string } {
 export function EventCard({ event, variant, onPress, result }: EventCardProps) {
   const accentColor = variantColors[variant];
   const spotsLeft = event.maxPlayers - event.registeredCount;
+  // A league game has no spots to fill (captains set the lineups): no count, no cap
+  const league = useLeagueStore((state) => state.myGames[event.id]);
 
   return (
     <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.7}>
@@ -100,16 +105,22 @@ export function EventCard({ event, variant, onPress, result }: EventCardProps) {
 
         {/* Footer badges */}
         <View style={styles.footer}>
-          {variant === 'available' && (
-            <AvailableBadges spotsLeft={spotsLeft} waitlistCount={event.waitlistCount} />
+          {league ? (
+            <LeagueBadges event={event} league={league} organizing={variant === 'organizing'} />
+          ) : (
+            <>
+              {variant === 'available' && (
+                <AvailableBadges spotsLeft={spotsLeft} waitlistCount={event.waitlistCount} />
+              )}
+              {variant === 'registered' && (
+                <RegisteredBadges event={event} />
+              )}
+            </>
           )}
-          {variant === 'registered' && (
-            <RegisteredBadges event={event} />
-          )}
-          {variant === 'waitlisted' && (
+          {!league && variant === 'waitlisted' && (
             <WaitlistedBadges event={event} />
           )}
-          {variant === 'organizing' && (
+          {!league && variant === 'organizing' && (
             <OrganizingBadges event={event} />
           )}
         </View>
@@ -129,6 +140,9 @@ export function EventCard({ event, variant, onPress, result }: EventCardProps) {
             </Text>
             <Badge variant="teal">Results</Badge>
           </>
+        ) : league ? (
+          // league fees are paid for the season, not per game
+          <Text style={styles.priceLabel}>League</Text>
         ) : event.cost > 0 ? (
           <>
             <Text style={styles.priceAmount}>${event.cost}</Text>
@@ -231,6 +245,20 @@ function RegisteredBadges({ event }: { event: EventDto }) {
       {needsPayment && <Badge variant="green">Registered</Badge>}
       {/* Payment badge */}
       {event.cost > 0 && <Badge variant={variant}>{text}</Badge>}
+    </View>
+  );
+}
+
+/** A league game: the team you play for (never Black/White), and no roster count or cap. */
+function LeagueBadges({ event, league, organizing }: { event: EventDto; league: MyLeagueGameDto; organizing: boolean }) {
+  return (
+    <View style={styles.organizerStats}>
+      {event.status === 'Cancelled' && <Badge variant="error">Cancelled</Badge>}
+      {league.myTeam ? (
+        <TeamChip name={league.myTeam.name} color={league.myTeam.color} size="small" />
+      ) : (
+        <Badge variant={organizing ? 'purple' : 'default'}>League</Badge>
+      )}
     </View>
   );
 }

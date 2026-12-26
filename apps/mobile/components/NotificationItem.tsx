@@ -21,6 +21,11 @@ const typeConfig: Record<NotificationType, { icon: string; color: string }> = {
   join_request: { icon: '🙋', color: colors.primary.purple },
   join_request_approved: { icon: '✅', color: colors.primary.green },
   join_request_denied: { icon: '🚫', color: colors.status.error },
+  game_day_reminder: { icon: '⏰', color: colors.primary.teal },
+  league_schedule: { icon: '📅', color: colors.primary.teal },
+  league_game_cancelled: { icon: '🚫', color: colors.status.error },
+  league_sub_requested: { icon: '🙋', color: colors.primary.purple },
+  league_sub_approved: { icon: '✅', color: colors.primary.green },
 };
 
 function formatTimeAgo(dateString: string): string {

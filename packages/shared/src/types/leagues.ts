@@ -104,6 +104,15 @@ export interface LeagueTeamRefDto {
   color: string;
 }
 
+/** GET /league-games/mine: a league game in one of the caller's leagues. */
+export interface MyLeagueGameDto {
+  eventId: string;
+  team1: LeagueTeamRefDto;
+  team2: LeagueTeamRefDto;
+  /** The team the caller plays for in this game (lineup or sub), else null. */
+  myTeam: LeagueTeamRefDto | null;
+}
+
 export interface LeagueGameDto {
   eventId: string;
   seasonId: string;
@@ -171,7 +180,7 @@ export interface LeagueLineupSideDto {
   team: LeagueTeamRefDto;
   /** The caller is this team's captain or alternate, or the commissioner. */
   canEdit: boolean;
-  /** The caller decides subs asked for by the OTHER team (its captains, or the commissioner). */
+  /** The caller may approve or decline THIS side's pending subs: they captain the other team, or are the commissioner. */
   canApproveSubs: boolean;
   players: LeagueLineupPlayerDto[];
   pendingSubs: LeagueSubRequestDto[];
@@ -189,4 +198,23 @@ export interface LeagueLineupDto {
 export interface LineupPlayerRequest {
   userId: string;
   position: 'Skater' | 'Goalie';
+}
+
+// ------------------------------------------------------------ game reminder
+// GET/PUT /users/me/game-reminder: one push a day at the person's time (Central),
+// listing the games they are on the roster for, the next day's or the same day's.
+
+export interface GameReminderSettingsDto {
+  enabled: boolean;
+  /** true: tomorrow's games; false: today's. */
+  dayBefore: boolean;
+  /** "08:00", Central */
+  time: string;
+}
+
+/** Leave a field out to keep it. */
+export interface UpdateGameReminderRequest {
+  enabled?: boolean;
+  dayBefore?: boolean;
+  time?: string;
 }

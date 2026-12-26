@@ -41,7 +41,8 @@ describe('the event screens drop the before-the-game controls on that rule', () 
     const screen = read('app/events/[id]/index.tsx');
     expect(screen).toMatch(/import \{ hasEnded \} from '..\/..\/..\/utils\/eventTiming'/);
     expect(screen).toMatch(/const ended = hasEnded\(selectedEvent\)/);
-    expect((screen.match(/hasEnded=\{ended\}/g) ?? []).length).toBe(3);   // footer, info, roster
+    expect((screen.match(/hasEnded=\{ended\}/g) ?? []).length).toBe(4);   // footer, info, roster, league lineups
+    expect(screen).toMatch(/<LeagueLineupTab eventId=\{id\} hasEnded=\{ended\} \/>/);
   });
 
   it('the footer shows neither Register nor Join Waitlist once ended', () => {
@@ -61,7 +62,8 @@ describe('the event screens drop the before-the-game controls on that rule', () 
     expect(info).toMatch(/showWaitlistPaymentCard = !hasEnded/);
     expect(info).toMatch(/showCostPreview = !hasEnded/);
     expect(info).toMatch(/event\.isRegistered && !hasEnded && \(\s*<View style=\{styles\.calendarSection\}/);
-    expect(info).toMatch(/\(event\.isRegistered \|\| event\.amIWaitlisted\) && !hasEnded && \(\s*<View style=\{styles\.cancelSection\}/);
+    // (a league game has no Cancel at all: its captain sets the lineup)
+    expect(info).toMatch(/\(event\.isRegistered \|\| event\.amIWaitlisted\) && !hasEnded && !league && \(\s*<View style=\{styles\.cancelSection\}/);
   });
 
   it('there is no second "is it over" rule in the app', () => {

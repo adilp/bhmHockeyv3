@@ -32,6 +32,9 @@ import { AddPlayerModal } from './AddPlayerModal';
 import { colors, spacing, radius } from '../../theme';
 import { RosterShareCard } from '../roster/RosterShareCard';
 import { captureRosterCard, shareRosterImage, copyRosterToClipboard } from '../../utils/rosterShare';
+import { useLeagueStore } from '../../stores/leagueStore';
+import { buildRosterSlots } from '../DraggableRoster.utils';
+import { withDefaultPositionLabels } from '../../utils/league';
 
 /** Extract message from ApiError objects or Error instances */
 const getApiErrorMessage = getErrorMessage;
@@ -70,6 +73,20 @@ export function EventRosterTab({ eventId, event, canManage, onPublishEvent, hasE
     () => allRegistrations.filter((r) => !r.isWaitlisted),
     [allRegistrations]
   );
+
+  // The org's "enable roster positions" setting: unlabeled skater rows show LD, RD, C, LW, RW
+  const orgId = event.organizationId;
+  const positionsByDefault = useLeagueStore((state) => (orgId ? !!state.settings[orgId]?.enableRosterPositions : false));
+  useEffect(() => {
+    if (orgId && !useLeagueStore.getState().settings[orgId]) useLeagueStore.getState().fetchSettings(orgId);
+  }, [orgId]);
+  const shownLabels = useMemo(() => {
+    if (!positionsByDefault) return event.slotPositionLabels;
+    const slots = buildRosterSlots(registrations);
+    const goalieRows = slots.filter((slot) => slot.type === 'goalie').length;
+    return withDefaultPositionLabels(event.slotPositionLabels, goalieRows, slots.length - goalieRows);
+  }, [positionsByDefault, event.slotPositionLabels, registrations]);
+  const shareEvent = useMemo(() => ({ ...event, slotPositionLabels: shownLabels }), [event, shownLabels]);
 
   const waitlist = useMemo(
     () =>
@@ -631,7 +648,8 @@ export function EventRosterTab({ eventId, event, canManage, onPublishEvent, hasE
               onPlayerPress={handlePlayerPress}
               onRosterChange={canManage ? handleRosterChange : undefined}
               readOnly={!canManage}
-              slotPositionLabels={event.slotPositionLabels}
+              slotPositionLabels={shownLabels}
+              positionCycleWraps={positionsByDefault}
               onSlotLabelChange={canManage ? handleSlotLabelChange : undefined}
               canManage={canManage}
               onDragStateChange={setIsDragActive}
@@ -690,7 +708,7 @@ export function EventRosterTab({ eventId, event, canManage, onPublishEvent, hasE
       {/* Off-screen card for capture */}
       {/* Off-screen card for image capture (distinct from the preview card in the modal) */}
       <View style={styles.offScreenWrapper} pointerEvents="none" collapsable={false}>
-        <RosterShareCard ref={shareCardRef} event={event} registrations={registrations} />
+        <RosterShareCard ref={shareCardRef} event={shareEvent} registrations={registrations} />
       </View>
 
       {/* Share Preview Modal */}
@@ -711,7 +729,7 @@ export function EventRosterTab({ eventId, event, canManage, onPublishEvent, hasE
                   showsVerticalScrollIndicator={false}
                 >
                   {/* Preview only — the off-screen card with shareCardRef is used for actual capture */}
-                  <RosterShareCard event={event} registrations={registrations} />
+                  <RosterShareCard event={shareEvent} registrations={registrations} />
                 </ScrollView>
                 <View style={styles.modalActions}>
                   <TouchableOpacity

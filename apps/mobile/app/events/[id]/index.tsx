@@ -30,6 +30,8 @@ import { DEFAULT_TABS } from '../../../components/event-detail/SegmentedControl'
 import { EventResultsTab } from '../../../components/game-results/EventResultsTab';
 import { useGameResultStore } from '../../../stores/gameResultStore';
 import { hasEnded } from '../../../utils/eventTiming';
+import { useLeagueStore } from '../../../stores/leagueStore';
+import { LeagueLineupTab } from '../../../components/league/LeagueLineupTab';
 import { colors, spacing } from '../../../theme';
 import type { Position, RegistrationResultDto, WaiverSignatureDetails } from '@bhmhockey/shared';
 
@@ -47,6 +49,9 @@ export default function EventDetailScreen() {
   const gameResult = useGameResultStore((state) => (id ? state.results[id] : undefined));
   const fetchGameResult = useGameResultStore((state) => state.fetchResult);
   const autoOpenedResultsFor = useRef<string | null>(null);
+  // A league game: captains set the lineups, so no sign-up, no pickup roster tools
+  const league = useLeagueStore((state) => (id ? state.myGames[id] : undefined));
+  const myLeagueGamesLoaded = useLeagueStore((state) => state.myGamesLoaded);
 
   const {
     selectedEvent,
@@ -66,6 +71,8 @@ export default function EventDetailScreen() {
     useCallback(() => {
       if (id) {
         fetchEventById(id);
+        // opened from a notification or link before any list loaded: learn whether it is a league game
+        if (isAuthenticated && !useLeagueStore.getState().myGamesLoaded) useLeagueStore.getState().fetchMyGames();
       }
       return () => {
         clearSelectedEvent();
@@ -117,9 +124,10 @@ export default function EventDetailScreen() {
     }
   }, [hasResult, id]);
 
+  const rosterTab = league ? { key: 'roster' as TabKey, label: 'Lineups' } : DEFAULT_TABS[1];
   const tabs = hasResult
-    ? [DEFAULT_TABS[0], DEFAULT_TABS[1], { key: 'results' as TabKey, label: 'Results' }, DEFAULT_TABS[2]]
-    : DEFAULT_TABS;
+    ? [DEFAULT_TABS[0], rosterTab, { key: 'results' as TabKey, label: 'Results' }, DEFAULT_TABS[2]]
+    : [DEFAULT_TABS[0], rosterTab, DEFAULT_TABS[2]];
   // If results were showing and then went away (withdrawn, switched off), fall back to Info
   const visibleTab: TabKey = selectedTab === 'results' && !hasResult ? 'info' : selectedTab;
 
@@ -433,7 +441,8 @@ export default function EventDetailScreen() {
 
   const getOrgAbbreviation = (name: string) => {
     if (!name) return 'Event';
-    const words = name.split(' ');
+    // initials of the words, ignoring punctuation: "AMP Pickup (demo)" -> "APD", not "AP("
+    const words = name.split(' ').map((w) => w.replace(/[^A-Za-z0-9]/g, '')).filter(Boolean);
     if (words.length > 1) {
       return words
         .slice(0, 3)
@@ -459,9 +468,11 @@ export default function EventDetailScreen() {
             onRefresh={handleRefresh}
             isRefreshing={isRefreshing}
             hasEnded={ended}
+            league={league}
           />
         );
       case 'roster':
+        if (league) return <LeagueLineupTab eventId={id} hasEnded={ended} />;
         return (
           <EventRosterTab
             eventId={id}
@@ -487,9 +498,11 @@ export default function EventDetailScreen() {
     }
   };
 
-  const headerTitle = selectedEvent
-    ? getOrgAbbreviation(selectedEvent.organizationName || '')
-    : 'Event';
+  const headerTitle = league
+    ? `${league.team1.name} vs ${league.team2.name}`
+    : selectedEvent
+      ? getOrgAbbreviation(selectedEvent.organizationName || '')
+      : 'Event';
 
   return (
     <GestureHandlerRootView style={styles.container}>
@@ -499,7 +512,8 @@ export default function EventDetailScreen() {
           headerStyle: { backgroundColor: colors.bg.dark },
           headerTintColor: colors.text.primary,
           headerBackTitle: 'Back',
-          headerRight: canManage
+          // a league game is moved or cancelled from the league's schedule, not the pickup editor
+          headerRight: canManage && !league
             ? () => (
                 <TouchableOpacity
                   onPress={() => router.push(`/events/edit?id=${selectedEvent?.id}`)}
@@ -529,8 +543,8 @@ export default function EventDetailScreen() {
           {/* Tab Content */}
           <View style={styles.tabContent}>{renderTabContent()}</View>
 
-          {/* Registration Footer */}
-          <RegistrationFooter
+          {/* Registration Footer: none on a league game (nor until we know it is not one) */}
+          {!league && (myLeagueGamesLoaded || !isAuthenticated || !selectedEvent.organizationId) && <RegistrationFooter
             isAuthenticated={isAuthenticated}
             isRegistered={selectedEvent.isRegistered}
             isWaitlisted={isWaitlisted || false}
@@ -539,7 +553,7 @@ export default function EventDetailScreen() {
             onRegister={handleRegister}
             isDraft={selectedEvent.status === 'Draft'}
             hasEnded={ended}
-          />
+          />}
 
           {/* Waiver acceptance modal (registration flow) - decline returns to the event */}
           {orgWaiver && (

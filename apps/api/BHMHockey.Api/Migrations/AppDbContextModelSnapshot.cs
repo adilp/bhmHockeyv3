@@ -1847,6 +1847,34 @@ namespace BHMHockey.Api.Migrations
                     b.ToTable("UserBadges");
                 });
 
+            modelBuilder.Entity("BHMHockey.Api.Models.Entities.UserGameReminder", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("DayBefore")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateOnly?>("LastSentOn")
+                        .HasColumnType("date");
+
+                    b.Property<TimeOnly>("Time")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("Enabled")
+                        .HasFilter("\"Enabled\" = true");
+
+                    b.ToTable("UserGameReminders");
+                });
+
             modelBuilder.Entity("BHMHockey.Api.Models.Entities.WaiverAcceptance", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2513,6 +2541,17 @@ namespace BHMHockey.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("BadgeType");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("BHMHockey.Api.Models.Entities.UserGameReminder", b =>
+                {
+                    b.HasOne("BHMHockey.Api.Models.Entities.User", "User")
+                        .WithOne()
+                        .HasForeignKey("BHMHockey.Api.Models.Entities.UserGameReminder", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.Navigation("User");
                 });

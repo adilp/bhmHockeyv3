@@ -2,6 +2,8 @@ import { useAuthStore } from './authStore';
 import { useCelebrationStore } from './celebrationStore';
 import { useEventStore } from './eventStore';
 import { useGameResultStore } from './gameResultStore';
+import { useGameReminderStore } from './gameReminderStore';
+import { useLeagueStore } from './leagueStore';
 import { useNotificationStore } from './notificationStore';
 import { useOrganizationStore } from './organizationStore';
 import { useTournamentStore } from './tournamentStore';
@@ -20,6 +22,8 @@ const resets: Array<() => void> = [
   resetOf(useCelebrationStore),
   resetOf(useWaiverStore),
   resetOf(useGameResultStore),
+  resetOf(useLeagueStore),
+  resetOf(useGameReminderStore),
   resetOf(useTournamentStore),
   resetOf(useTournamentTeamStore),
 ];

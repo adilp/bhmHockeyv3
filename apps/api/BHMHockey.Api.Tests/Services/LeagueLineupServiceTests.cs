@@ -337,4 +337,51 @@ public class LeagueLineupServiceTests : IDisposable
                 It.IsAny<object>(), who.Id, "game_reminder", _org.Id, _game), Times.Once);
         push.VerifyNoOtherCalls();
     }
+
+    // ------------------------------------------- finding a goalie, league game ids
+
+    [Fact]
+    public async Task CaptainsFindAnyGoalieByNameLessThoseAlreadyInTheGame()
+    {
+        var hal = AddUser("Hal", "Glover", goalie: true);       // no organization at all
+        AddUser("Gus", "Glow");                                  // a skater: not a goalie
+        var ghost = AddUser("Gia", "Glimmer", goalie: true);
+        ghost.IsGhostPlayer = true;
+        var gone = AddUser("Guy", "Glade", goalie: true);
+        gone.IsActive = false;
+        await _context.SaveChangesAsync();
+
+        (await _sut.SearchGoaliesAsync(_game, "gl", _ann.Id))!.Select(p => p.FirstName).Should().Equal("Hal");
+        (await _sut.SearchGoaliesAsync(_game, "gil go", _cal.Id))!.Select(p => p.FirstName).Should().Equal("Gil");
+        (await _sut.SearchGoaliesAsync(_game, "g", _ann.Id)).Should().BeEmpty();     // two letters or more
+
+        // once Gil is in the game he is not offered again
+        await _sut.AddSubAsync(_game, _bolts, new AddLeagueSubRequest(_gil.Id, "Goalie"), _ann.Id);
+        (await _sut.SearchGoaliesAsync(_game, "goalie", _commish.Id)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task OnlyTheGamesCaptainsOrTheCommissionerSearchForGoalies()
+    {
+        foreach (var who in new[] { _bea, _eve, _outsider })   // a player, the bye team's captain, an outsider
+            await ((Func<Task>)(() => _sut.SearchGoaliesAsync(_game, "gil", who.Id))).Should().ThrowAsync<UnauthorizedAccessException>();
+        (await _sut.SearchGoaliesAsync(Guid.NewGuid(), "gil", _ann.Id)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task MembersGetTheirLeaguesGamesWithTheTeamTheyPlayForAndNoPickupGames()
+    {
+        var pickup = new Event { OrganizationId = _org.Id, CreatorId = _commish.Id, EventDate = DateTime.UtcNow.AddDays(2), Name = "Pickup" };
+        _context.Events.Add(pickup);
+        await _context.SaveChangesAsync();
+        await SetBolts(_ann.Id, (_bea, "Skater"));
+        await _sut.AddSubAsync(_game, _comets, new AddLeagueSubRequest(_gil.Id, "Goalie"), _cal.Id);
+
+        var asBea = (await _schedule.GetMyLeagueGamesAsync(_bea.Id)).Single();
+        (asBea.EventId, asBea.Team1.Name, asBea.Team2.Name, asBea.MyTeam!.Name).Should().Be((_game, "Bolts", "Comets", "Bolts"));
+        (await _schedule.GetMyLeagueGamesAsync(_fay.Id)).Single().MyTeam.Should().BeNull();        // a member not playing
+        (await _schedule.GetMyLeagueGamesAsync(_commish.Id)).Single().EventId.Should().Be(_game);  // an admin, not subscribed
+        (await _schedule.GetMyLeagueGamesAsync(_gil.Id)).Should().BeEmpty();                      // a sub from outside the league
+        (await _schedule.GetMyLeagueGamesAsync(_outsider.Id)).Should().BeEmpty();
+    }
 }

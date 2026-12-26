@@ -28,6 +28,7 @@ import {
 import { colors, spacing, radius } from '../../theme';
 import { canHaveDLeagueTeam } from '../../utils/dLeagueTeam';
 import { MyStatsSettings } from '../../components/game-results/MyStatsSettings';
+import { GameReminderSettings } from '../../components/GameReminderSettings';
 import { getErrorMessage } from '../../utils/errors';
 
 const BADGE_SAVE_DEBOUNCE_MS = 500;
@@ -337,6 +338,9 @@ export default function ProfileScreen() {
 
         {/* Game results (AMP Vision): appears only once the server has it */}
         {user?.id ? <MyStatsSettings userId={user.id} /> : null}
+
+        {/* Personal game reminder: appears only once the server has it */}
+        {user?.id ? <GameReminderSettings /> : null}
 
         <FormSection title="Basic Information">
           <FormInput

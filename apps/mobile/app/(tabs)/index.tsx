@@ -3,6 +3,7 @@ import { useState, useCallback, useMemo } from 'react';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useShallow } from 'zustand/react/shallow';
 import { useEventStore } from '../../stores/eventStore';
+import { useLeagueStore } from '../../stores/leagueStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useTournamentStore } from '../../stores/tournamentStore';
 import { EventCard, SectionHeader, EmptyState, TournamentGameCard } from '../../components';
@@ -29,6 +30,7 @@ export default function HomeScreen() {
         fetchEvents();
         fetchMyRegistrations();
         fetchMyUpcomingMatches();
+        useLeagueStore.getState().fetchMyGames();
       }
     }, [user])
   );
@@ -36,7 +38,7 @@ export default function HomeScreen() {
   // Pull to refresh
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await Promise.all([fetchEvents(), fetchMyRegistrations(), fetchMyUpcomingMatches()]);
+    await Promise.all([fetchEvents(), fetchMyRegistrations(), fetchMyUpcomingMatches(), useLeagueStore.getState().fetchMyGames()]);
     setRefreshing(false);
   }, [fetchEvents, fetchMyRegistrations, fetchMyUpcomingMatches]);
 
