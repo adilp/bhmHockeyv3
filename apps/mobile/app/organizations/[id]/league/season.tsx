@@ -97,7 +97,7 @@ export default function SeasonFormScreen() {
         {!seasonId && current && (
           <View style={s.card}>
             <Text style={s.body} allowFontScaling={false}>
-              Starting a new season ends {current.name}: it is archived, and teams roll over as set in Settings.
+              Starting a new season ends {current.name}: it is archived, and teams roll over as set in Settings. Every game of {current.name} must be played or cancelled first.
             </Text>
           </View>
         )}

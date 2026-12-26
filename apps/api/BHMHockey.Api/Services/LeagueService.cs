@@ -180,6 +180,7 @@ public class LeagueService : ILeagueService
             Refuse<bool>(organizationId,
                 $"{previous.Name} is the current season. Adding a new season ends it and archives it: confirm with endCurrentSeason");
         }
+        if (previous != null) await RequireNoGamesLeftAsync(previous);
 
         var now = DateTime.UtcNow;
         var isRelational = _context.Database.IsRelational();
@@ -266,6 +267,7 @@ public class LeagueService : ILeagueService
         await RequireCommissionerAsync(season.OrganizationId, callerId, "end a season");
         if (season.Status == LeagueSeasonStatus.Current)
         {
+            await RequireNoGamesLeftAsync(season);
             season.Status = LeagueSeasonStatus.Archived;
             season.ArchivedAt = season.UpdatedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
@@ -513,6 +515,25 @@ public class LeagueService : ILeagueService
             throw new UnauthorizedAccessException("Only members of the organization can see its seasons and teams");
         }
     }
+
+    /// <summary>
+    /// A season ends (archived, or replaced by the next one) only once every game is played or
+    /// cancelled. Remaining games are cancelled by the commissioner one at a time, never in bulk,
+    /// so no game is cancelled by mistake.
+    /// </summary>
+    private async Task RequireNoGamesLeftAsync(LeagueSeason season)
+    {
+        var now = DateTime.UtcNow;
+        var games = await _context.Events.AsNoTracking()
+            .Where(e => e.LeagueSeasonId == season.Id && e.Status != "Cancelled")
+            .ToListAsync();
+        var left = games.Count(e => !EventService.HasEnded(e, now));
+        if (left > 0) Refuse<bool>(season.OrganizationId, GamesLeftMessage(season.Name, left));
+    }
+
+    public static string GamesLeftMessage(string seasonName, int left) =>
+        $"{seasonName} still has {left} {(left == 1 ? "game" : "games")} to play. " +
+        "Cancel each remaining game on the schedule before ending the season";
 
     private void RequireCurrent(LeagueSeason season)
     {

@@ -8,7 +8,7 @@ import { useAuthStore } from '../../../../stores/authStore';
 import { Badge } from '../../../../components';
 import { TeamChip, TeamFormModal, leagueStyles as s } from '../../../../components/league';
 import { colors, spacing } from '../../../../theme';
-import { formatLocalDate, fullName } from '../../../../utils/league';
+import { formatLocalDate, fullName, gamesLeftMessage, remainingGames } from '../../../../utils/league';
 import type { LeagueTeamDto } from '@bhmhockey/shared';
 
 /** The league's current season: its teams and, for the commissioner, everything to run it. */
@@ -53,8 +53,27 @@ export default function LeagueScreen() {
     try { await load(); } finally { setRefreshing(false); }
   };
 
-  const onArchive = () => {
+  /** A season ends only with no games left: each remaining game is cancelled on the schedule, one at a time. */
+  const gamesLeft = async (): Promise<boolean> => {
+    if (!season) return false;
+    const games = await useLeagueStore.getState().fetchGames(season.id);
+    const left = games ? remainingGames(games) : 0;
+    if (left === 0) return false;
+    Alert.alert('Games Left to Play', gamesLeftMessage(season.name, left), [
+      { text: 'Not Now', style: 'cancel' },
+      { text: 'Open Schedule', onPress: () => router.push(`/organizations/${id}/league/schedule`) },
+    ]);
+    return true;
+  };
+
+  const onStartNext = async () => {
+    if (await gamesLeft()) return;
+    router.push(`/organizations/${id}/league/season`);
+  };
+
+  const onArchive = async () => {
     if (!season) return;
+    if (await gamesLeft()) return;
     Alert.alert(
       'Archive Season',
       `End ${season.name} without starting a new one? It becomes read-only. To roll teams over into a new season, use "Start Next Season" instead.`,
@@ -158,7 +177,7 @@ export default function LeagueScreen() {
             <Ionicons name="create-outline" size={20} color={colors.text.secondary} />
             <Text style={s.secondaryButtonText} allowFontScaling={false}>Edit Season</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={s.secondaryButton} onPress={() => router.push(`/organizations/${id}/league/season`)}>
+          <TouchableOpacity style={s.secondaryButton} onPress={onStartNext}>
             <Ionicons name="play-forward-outline" size={20} color={colors.text.secondary} />
             <Text style={s.secondaryButtonText} allowFontScaling={false}>Start Next Season</Text>
           </TouchableOpacity>
