@@ -302,25 +302,13 @@ Mock `@bhmhockey/api-client` before importing stores in tests.
 
 ## OTA Updates
 
-The next production release can ship as an OTA. `utils/calendar.ts` ("Add to
-Calendar") uses a Google Calendar web link rather than a native module, so the
-JS bundle imports only native modules already in the current store build
-(1.0.5). An `eas update` at the pinned `runtimeVersion` "1.0.0" reaches older
-builds without crashing them.
-
-> Before adding a native module or changing native config, remember
-> `runtimeVersion` is a fixed string — an OTA reaches every build that shares
-> it, so a JS bundle importing a native module absent from a user's binary
-> crashes it on load. Ship those changes as a store build first, then OTA.
-> (`expo-calendar` was removed for exactly this reason.)
-> Full steps: `docs/RELEASE_CHECKLIST.md`.
-
-```bash
-cd apps/mobile
-npx eas-cli update --branch production --message "Description"
-```
-
-OTA can update JS/styles/assets. Native changes require new build.
+Publish with the **Mobile OTA** GitHub Actions workflow
+(`gh workflow run mobile-ota.yml -f message="Description"`), not from a laptop.
+It refuses to publish when the installed native modules differ from the store
+build recorded in `native-modules.baseline.json`, because `runtimeVersion` is
+the fixed string "1.0.0" and such a bundle crashes older binaries on launch.
+Ship those changes as a store build first. Details: the root `CLAUDE.md` and
+`docs/RELEASE_CHECKLIST.md`.
 
 ## Native Builds
 

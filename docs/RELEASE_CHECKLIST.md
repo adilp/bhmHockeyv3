@@ -71,17 +71,46 @@ accumulated since February, through
 
 ## Ship the update
 
+Run **Mobile OTA** from the GitHub Actions tab on `main`, or:
+
 ```bash
-cd apps/mobile
-npx eas-cli update --branch production --message "Description"
+gh workflow run mobile-ota.yml -f message="Description"
+gh run watch    # follow it; the run summary links the update on expo.dev
 ```
 
-Or, if cutting a store binary instead:
+`platform` defaults to `all`; add `-f platform=ios` to publish to one platform.
+The workflow repeats the type-check and tests, then runs
+`apps/mobile/scripts/check-native-modules.js`, and publishes only if every
+installed native package is in `apps/mobile/native-modules.baseline.json` at
+the same version. When it stops there, the bundle needs native code the store
+build lacks, so cut a store binary instead. The workflow builds the bundle with
+the EAS `production` environment and no local `.env`, so the API URL is the
+production default.
+
+One-time setup: create an access token in the expo.dev account settings of
+`a3quum` (the app.json `owner`), then store it as a repository secret:
+
+```bash
+gh secret set EXPO_TOKEN
+```
+
+If cutting a store binary instead:
 
 ```bash
 npx eas-cli build --platform ios --profile production
 npx eas-cli submit --platform ios
 ```
+
+Once users have moved to that build, record its native modules so OTA updates
+can resume, and commit the baseline:
+
+```bash
+node apps/mobile/scripts/check-native-modules.js --write --store-build X.Y.Z
+```
+
+Don't record it the day the build ships. `runtimeVersion` is the same fixed
+string for every build, so the older binaries still receive every OTA, and a
+bundle that uses the new native module crashes them.
 
 ## After the update has propagated
 
