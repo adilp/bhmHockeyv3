@@ -1,0 +1,77 @@
+name: Mobile OTA
+
+# Publishes the app's JavaScript to the production channel with `eas update`.
+# Run it from the Actions tab, or: gh workflow run mobile-ota.yml -f message="..."
+on:
+  workflow_dispatch:
+    inputs:
+      message:
+        description: Update message (shown on expo.dev)
+        required: true
+        type: string
+      platform:
+        description: Platforms to publish
+        required: true
+        default: all
+        type: choice
+        options: [all, ios, android]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-ota
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish OTA to production
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Typecheck
+        run: yarn workspace @bhmhockey/mobile type-check
+
+      - name: Frontend tests
+        run: yarn test:frontend
+
+      - name: Native modules match the store build
+        run: node apps/mobile/scripts/check-native-modules.js
+
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: 28.5.0
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Publish update
+        working-directory: apps/mobile
+        env:
+          MESSAGE: ${{ inputs.message }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          eas update --branch production --environment production \
+            --platform "$PLATFORM" --message "$MESSAGE" --json --non-interactive > "$RUNNER_TEMP/update.json"
+          cat "$RUNNER_TEMP/update.json"
+
+      - name: Summary
+        continue-on-error: true
+        working-directory: apps/mobile
+        run: |
+          group=$(jq -r '.[0].group' "$RUNNER_TEMP/update.json")
+          platforms=$(jq -r 'map(.platform) | join(", ")' "$RUNNER_TEMP/update.json")
+          project=$(jq -r '"\(.expo.owner)/projects/\(.expo.slug)"' app.json)
+          {
+            echo "### OTA published to production"
+            echo "Update group \`$group\` ($platforms)"
+            echo "https://expo.dev/accounts/$project/updates/$group"
+          } >> "$GITHUB_STEP_SUMMARY"
