@@ -27,6 +27,10 @@ jobs:
   publish:
     name: Publish OTA to production
     if: github.ref == 'refs/heads/main'
+    # EXPO_TOKEN is a secret of this environment, which only main may deploy to.
+    # A run dispatched from another branch uses that branch's copy of this file,
+    # so the `if` above alone would not keep the token from it.
+    environment: production
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

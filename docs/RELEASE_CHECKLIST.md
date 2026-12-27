@@ -88,10 +88,12 @@ the EAS `production` environment and no local `.env`, so the API URL is the
 production default.
 
 One-time setup: create an access token in the expo.dev account settings of
-`a3quum` (the app.json `owner`), then store it as a repository secret:
+`a3quum` (the app.json `owner`), then store it as a secret of the `production`
+environment. Only `main` may deploy to that environment, so a workflow pushed
+on another branch can't read the token:
 
 ```bash
-gh secret set EXPO_TOKEN
+gh secret set EXPO_TOKEN --env production
 ```
 
 If cutting a store binary instead:

@@ -135,7 +135,8 @@ node apps/mobile/scripts/check-native-modules.js --write --store-build 1.0.6
 ```
 
 One-time setup: create an access token in the expo.dev account settings of
-`a3quum` (the app.json `owner`) and store it with `gh secret set EXPO_TOKEN`.
+`a3quum` (the app.json `owner`) and store it in the `production` environment,
+which only `main` can deploy to: `gh secret set EXPO_TOKEN --env production`.
 Full steps: `docs/RELEASE_CHECKLIST.md`.
 
 OTA updates JS/styles/assets. Native changes need new build.
