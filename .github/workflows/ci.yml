@@ -38,3 +38,9 @@ jobs:
 
       - name: Frontend tests
         run: yarn test:frontend
+
+      # A new native module is legitimate before a store build, so this warns instead of failing.
+      - name: Native modules vs store build
+        run: >-
+          node apps/mobile/scripts/check-native-modules.js ||
+          echo "::warning title=Next release needs a store build::Native modules differ from the store build, so mobile-ota.yml will refuse to publish. See docs/RELEASE_CHECKLIST.md."
