@@ -104,23 +104,40 @@ Only manually bump `version` (e.g., `1.0.4` → `1.0.5`) in TWO places when the 
 
 ## OTA Updates
 
-The next production release can ship as an OTA. "Add to Calendar" uses a
-Google Calendar web link (`apps/mobile/utils/calendar.ts`), not a native
-module, so the JS bundle imports only native modules already present in the
-current store build (1.0.5). An `eas update` at the pinned `runtimeVersion`
-"1.0.0" therefore reaches older builds without crashing them.
-
-> Before adding a native module or changing native config, remember
-> `runtimeVersion` is a fixed string — an OTA reaches every build that shares
-> it, so a JS bundle importing a native module absent from a user's binary
-> crashes it on load. Ship those changes as a store build first, and only OTA
-> once users are on it. (This is exactly why `expo-calendar` was removed in
-> favor of the web link.) Full steps: `docs/RELEASE_CHECKLIST.md`.
+Publish OTA updates from GitHub Actions. Run **Mobile OTA** from the Actions
+tab on `main`, or:
 
 ```bash
-cd apps/mobile
-npx eas-cli update --branch production --message "Description"
+gh workflow run mobile-ota.yml -f message="Description"   # -f platform=ios for one platform
 ```
+
+The workflow runs the mobile type-check and tests, then
+`apps/mobile/scripts/check-native-modules.js`, then
+`eas update --branch production`. Its run summary links the update on expo.dev.
+Don't publish from a laptop. There, `eas update` inlines `EXPO_PUBLIC_API_URL`
+from your local `apps/mobile/.env` into the bundle.
+
+`runtimeVersion` is the fixed string "1.0.0", so an OTA reaches every installed
+build. A bundle built against a native module that a user's binary lacks, or a
+different version of one, crashes that binary on launch. This is why
+`expo-calendar` was replaced with a Google Calendar web link. The check
+compares every installed native package and its version with
+`apps/mobile/native-modules.baseline.json`, which records the current store
+build (1.0.5). If a package is new or at another version, the workflow stops
+before publishing, and CI shows a warning on the pull request that caused it.
+Ship a store build first.
+
+Once users have moved to a new store build, record it and commit the
+baseline. Older binaries still receive every OTA until then:
+
+```bash
+node apps/mobile/scripts/check-native-modules.js --write --store-build 1.0.6
+```
+
+One-time setup: create an access token in the expo.dev account settings of
+`a3quum` (the app.json `owner`) and store it in the `production` environment,
+which only `main` can deploy to: `gh secret set EXPO_TOKEN --env production`.
+Full steps: `docs/RELEASE_CHECKLIST.md`.
 
 OTA updates JS/styles/assets. Native changes need new build.
 
