@@ -120,3 +120,6 @@ export default function PastSeasonScreen() {
     </ScrollView>
   );
 }
+
+/** A failure while drawing this screen shows an error with Try Again, not a blank screen. */
+export { LeagueErrorBoundary as ErrorBoundary } from '../../../../../components/league';

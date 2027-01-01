@@ -5,6 +5,7 @@ import { useLeagueStore } from '../../../../stores/leagueStore';
 import { LocalDateTimeField, leagueStyles as s } from '../../../../components/league';
 import { colors, spacing } from '../../../../theme';
 import { isLocalDate } from '../../../../utils/league';
+import { afterDialogCloses } from '../../../../utils/afterDialog';
 
 /**
  * Start a season (the first, or the next one: the current season is archived
@@ -65,7 +66,8 @@ export default function SeasonFormScreen() {
       : `This season will have ${gamesNum} games.`;
     Alert.alert('Season Length', `${line} Games don't have to be in consecutive weeks: breaks are fine.`, [
       { text: 'Change', style: 'cancel' },
-      { text: `${gamesNum} Games`, onPress: () => (current ? confirmRollOver() : create(false)) },
+      // the next alert or the save (which goes back) waits for this one to close
+      { text: `${gamesNum} Games`, onPress: () => afterDialogCloses(() => (current ? confirmRollOver() : create(false))) },
     ]);
   };
 
@@ -79,7 +81,7 @@ export default function SeasonFormScreen() {
     const what = carried.length ? `Carried over: ${carried.join(', ')}. Everyone starts unpaid.` : 'Nothing is carried over (roll-over is off in Settings).';
     Alert.alert('End Current Season', `${current.name} will be archived and become read-only. ${what}`, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Start Season', onPress: () => create(true) },
+      { text: 'Start Season', onPress: () => afterDialogCloses(() => create(true)) },
     ]);
   };
 
@@ -139,3 +141,6 @@ export default function SeasonFormScreen() {
     </KeyboardAvoidingView>
   );
 }
+
+/** A failure while drawing this screen shows an error with Try Again, not a blank screen. */
+export { LeagueErrorBoundary as ErrorBoundary } from '../../../../components/league';

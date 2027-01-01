@@ -16,6 +16,7 @@ import {
   toScheduleRequest,
   type ScheduleRow,
 } from '../../../../utils/league';
+import { afterDialogCloses } from '../../../../utils/afterDialog';
 
 /**
  * The commissioner's schedule entry. By default a whole season at once (filled
@@ -126,13 +127,14 @@ export default function ScheduleEntryScreen() {
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Post',
-        onPress: async () => {
+        // the save goes back (or shows an error) only once this alert has closed
+        onPress: () => afterDialogCloses(async () => {
           setSaving(true);
           try {
             const done = await scheduleGames(season.id, rows.map(toScheduleRequest));
             if (done) router.back(); else fail();
           } finally { setSaving(false); }
-        },
+        }),
       },
     ]);
   };
@@ -256,3 +258,6 @@ function TeamSelect({ teams, value, onChange, label }: {
     </View>
   );
 }
+
+/** A failure while drawing this screen shows an error with Try Again, not a blank screen. */
+export { LeagueErrorBoundary as ErrorBoundary } from '../../../../components/league';

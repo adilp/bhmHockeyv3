@@ -463,12 +463,13 @@ public class GameResultServiceTests : IDisposable
         (await _sut.SetStatsVisibilityAsync(_alice.Id, true))!.Hidden.Should().BeTrue();
         (await _sut.GetStatsVisibilityAsync(_alice.Id))!.Hidden.Should().BeTrue();
 
-        var other = await _sut.GetPlayerStatsAsync(_alice.Id, null, _bob.Id);
+        // the game's own season: no season means the current calendar year, which moves on every January 1
+        var other = await _sut.GetPlayerStatsAsync(_alice.Id, "2026", _bob.Id);
         other!.StatsHidden.Should().BeTrue();
         other.SeasonLine.Should().BeNull();
         other.GameLog.Should().BeEmpty();
         other.GamesWithoutStats.Should().BeEmpty();
-        (await _sut.GetPlayerStatsAsync(_alice.Id, null, _alice.Id))!.SeasonLine.Should().NotBeNull(); // she still sees hers
+        (await _sut.GetPlayerStatsAsync(_alice.Id, "2026", _alice.Id))!.SeasonLine.Should().NotBeNull(); // she still sees hers
 
         var recap = await _sut.GetResultAsync(_game.Id, _bob.Id);
         recap!.WhiteLines.Should().NotContain(l => l.Player.UserId == _alice.Id);

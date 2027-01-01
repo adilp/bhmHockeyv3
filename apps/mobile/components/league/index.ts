@@ -7,3 +7,4 @@ export { leagueStyles } from './leagueStyles';
 export { LeagueLineupTab } from './LeagueLineupTab';
 export { LineupEditorModal } from './LineupEditorModal';
 export { AddSubModal } from './AddSubModal';
+export { LeagueErrorBoundary } from './LeagueErrorBoundary';
