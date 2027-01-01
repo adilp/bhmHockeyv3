@@ -261,3 +261,9 @@ export function remainingGames(games: Pick<LeagueGameDto, 'status' | 'startsAt' 
 export function gamesLeftMessage(seasonName: string, left: number): string {
   return `${seasonName} still has ${left} ${left === 1 ? 'game' : 'games'} to play. Cancel each remaining game on the schedule before ending the season.`;
 }
+
+/** The line a crashed league screen shows (LeagueErrorBoundary): the error's own message, if it has one. */
+export function leagueErrorDetail(error: unknown): string {
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  return message.trim() || 'Unknown error';
+}

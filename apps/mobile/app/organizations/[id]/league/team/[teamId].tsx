@@ -11,6 +11,7 @@ import { PickerSheet, TeamChip, TeamFormModal, leagueStyles as s } from '../../.
 import type { PickerItem } from '../../../../../components/league';
 import { colors, spacing } from '../../../../../theme';
 import { canRunTeam, fullName, isGoalie, isSkater } from '../../../../../utils/league';
+import { afterDialogCloses } from '../../../../../utils/afterDialog';
 
 type Picking = null | 'member' | 'captain' | 'alternate';
 
@@ -115,7 +116,7 @@ export default function LeagueTeamScreen() {
       {
         text: 'Remove',
         style: 'destructive',
-        onPress: async () => { if (await run(() => store.deleteTeam(team.id))) router.back(); },
+        onPress: () => afterDialogCloses(async () => { if (await run(() => store.deleteTeam(team.id))) router.back(); }),
       },
     ]);
   };
@@ -248,3 +249,6 @@ function positionsText(positions: Record<string, string> | null | undefined): st
   if (isGoalie(positions)) parts.push('Goalie');
   return parts.join(' · ') || 'No position set';
 }
+
+/** A failure while drawing this screen shows an error with Try Again, not a blank screen. */
+export { LeagueErrorBoundary as ErrorBoundary } from '../../../../../components/league';

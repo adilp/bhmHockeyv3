@@ -249,3 +249,6 @@ function PastSeasonsButton({ orgId, count }: { orgId: string; count: number }) {
     </TouchableOpacity>
   );
 }
+
+/** A failure while drawing this screen shows an error with Try Again, not a blank screen. */
+export { LeagueErrorBoundary as ErrorBoundary } from '../../../../components/league';
